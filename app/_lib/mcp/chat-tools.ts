@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { FunctionDeclaration } from "@google/genai";
+import { Type, type FunctionDeclaration, type Schema } from "@google/genai";
 import { localizeImageGenerationArgs } from "@/app/_lib/mcp/localize-image-args";
 import {
   callMcpTool,
@@ -14,6 +14,8 @@ export interface McpChatToolRef {
   serverName: string;
   toolName: string;
   description: string;
+  /** Gemini에 보낸 인자명 → MCP 원본 인자명 */
+  argNameMap: Record<string, string>;
 }
 
 export interface McpChatToolRegistry {
@@ -22,7 +24,6 @@ export interface McpChatToolRegistry {
 }
 
 const MAX_RESULT_CHARS = 6000;
-/** 선언이 너무 많으면 첫 LLM 호출이 수십 분 대기하거나 실패할 수 있다. */
 const MAX_CHAT_TOOLS = 40;
 
 export function buildMcpChatToolRegistry(): McpChatToolRegistry {
@@ -42,16 +43,22 @@ export function buildMcpChatToolRegistry(): McpChatToolRegistry {
         usedNames
       );
       usedNames.add(functionName);
+
+      const { declaration, argNameMap } = toFunctionDeclaration(
+        functionName,
+        tool,
+        connection.name
+      );
+
       refs.set(functionName, {
         functionName,
         serverId: connection.id,
         serverName: connection.name,
         toolName: tool.name,
         description: tool.description,
+        argNameMap,
       });
-      declarations.push(
-        toFunctionDeclaration(functionName, tool, connection.name)
-      );
+      declarations.push(declaration);
     }
     if (declarations.length >= MAX_CHAT_TOOLS) break;
   }
@@ -77,6 +84,7 @@ export async function executeMcpChatTool(
         serverName: "unknown",
         toolName: functionName,
         description: "",
+        argNameMap: {},
       },
       result: {
         isError: true,
@@ -87,7 +95,8 @@ export async function executeMcpChatTool(
     };
   }
 
-  const localized = await localizeImageGenerationArgs(ref.toolName, args);
+  const mappedArgs = mapArgNames(args, ref.argNameMap);
+  const localized = await localizeImageGenerationArgs(ref.toolName, mappedArgs);
   const result = await callMcpTool({
     serverId: ref.serverId,
     toolName: ref.toolName,
@@ -110,16 +119,22 @@ function toFunctionDeclaration(
   functionName: string,
   tool: McpToolInfo,
   serverName: string
-): FunctionDeclaration {
-  const properties: Record<string, unknown> = {};
+): { declaration: FunctionDeclaration; argNameMap: Record<string, string> } {
+  const properties: Record<string, Schema> = {};
   const required: string[] = [];
+  const argNameMap: Record<string, string> = {};
+  const usedParamNames = new Set<string>();
 
   for (const property of tool.properties) {
-    properties[property.name] = {
-      type: mapJsonSchemaType(property.type),
+    const paramName = uniqueParamName(property.name, usedParamNames);
+    usedParamNames.add(paramName);
+    argNameMap[paramName] = property.name;
+
+    properties[paramName] = {
+      type: mapSchemaType(property.type),
       description: property.description || property.name,
     };
-    if (property.required) required.push(property.name);
+    if (property.required) required.push(paramName);
   }
 
   const description = tool.description
@@ -127,26 +142,44 @@ function toFunctionDeclaration(
     : `[MCP:${serverName}] ${tool.name}`;
 
   return {
-    name: functionName,
-    description,
-    parametersJsonSchema: {
-      type: "object",
-      properties,
-      ...(required.length > 0 ? { required } : {}),
+    argNameMap,
+    declaration: {
+      name: functionName,
+      description,
+      parameters: {
+        type: Type.OBJECT,
+        properties,
+        ...(required.length > 0 ? { required } : {}),
+      },
     },
   };
 }
 
-function mapJsonSchemaType(type: string): string {
+function mapArgNames(
+  args: Record<string, unknown>,
+  argNameMap: Record<string, string>
+): Record<string, unknown> {
+  const mapped: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    mapped[argNameMap[key] ?? key] = value;
+  }
+  return mapped;
+}
+
+function mapSchemaType(type: string): Type {
   switch (type) {
     case "number":
+      return Type.NUMBER;
     case "integer":
+      return Type.INTEGER;
     case "boolean":
+      return Type.BOOLEAN;
     case "array":
+      return Type.ARRAY;
     case "object":
-      return type;
+      return Type.OBJECT;
     default:
-      return "string";
+      return Type.STRING;
   }
 }
 
@@ -155,17 +188,31 @@ function uniqueFunctionName(
   toolName: string,
   used: Set<string>
 ): string {
-  const base = sanitizeName(`mcp_${shortId(serverId)}_${toolName}`);
-  if (!used.has(base) && base.length <= 128) return base;
+  const base = sanitizeIdentifier(`mcp_${shortId(serverId)}_${toolName}`);
+  if (!used.has(base) && base.length <= 64) return base;
 
   let index = 2;
   while (index < 1000) {
     const suffix = `_${index}`;
-    const clipped = `${base.slice(0, Math.max(1, 128 - suffix.length))}${suffix}`;
+    const clipped = `${base.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
     if (!used.has(clipped)) return clipped;
     index += 1;
   }
   return `mcp_tool_${Date.now()}`;
+}
+
+function uniqueParamName(name: string, used: Set<string>): string {
+  const base = sanitizeIdentifier(name) || "arg";
+  if (!used.has(base)) return base.slice(0, 64);
+
+  let index = 2;
+  while (index < 1000) {
+    const suffix = `_${index}`;
+    const clipped = `${base.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
+    if (!used.has(clipped)) return clipped;
+    index += 1;
+  }
+  return `arg_${Date.now()}`;
 }
 
 function shortId(serverId: string): string {
@@ -173,10 +220,13 @@ function shortId(serverId: string): string {
   return parts[parts.length - 1] || serverId.slice(-8);
 }
 
-function sanitizeName(value: string): string {
-  const cleaned = value.replace(/[^a-zA-Z0-9_.:-]/g, "_");
-  if (/^[a-zA-Z_]/.test(cleaned)) return cleaned.slice(0, 128);
-  return `_${cleaned}`.slice(0, 128);
+/** Gemini function/parameter 이름은 영숫자와 underscore만 허용하는 편이 안전하다. */
+function sanitizeIdentifier(value: string): string {
+  const cleaned = value.replace(/[^a-zA-Z0-9_]/g, "_").replace(/_+/g, "_");
+  const trimmed = cleaned.replace(/^_+|_+$/g, "");
+  if (!trimmed) return "x";
+  if (/^[a-zA-Z_]/.test(trimmed)) return trimmed.slice(0, 64);
+  return `x_${trimmed}`.slice(0, 64);
 }
 
 function truncate(text: string, max: number): string {

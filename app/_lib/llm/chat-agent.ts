@@ -138,11 +138,6 @@ export async function* streamChat(params: {
     return;
   }
 
-  console.info("[chat-agent] mcp tools ready", {
-    count: registry.declarations.length,
-    names: registry.declarations.slice(0, 12).map((item) => item.name),
-  });
-
   const toolConfig = {
     tools: [{ functionDeclarations: registry.declarations }],
     toolConfig: {
