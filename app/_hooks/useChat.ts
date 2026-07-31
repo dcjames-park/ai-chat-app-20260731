@@ -51,12 +51,6 @@ function isSendable(message: ChatMessage): boolean {
   return message.status !== "error" && message.content.trim().length > 0;
 }
 
-function restoreSessions(): ChatSession[] {
-  if (typeof window === "undefined") return EMPTY_SESSIONS;
-  const stored = loadSessions();
-  return stored.length > 0 ? stored : [createSession()];
-}
-
 function subscribeToNothing(): () => void {
   return () => {};
 }
@@ -89,21 +83,45 @@ export function useChat() {
     () => true,
     () => false
   );
-  const [sessions, setSessions] = useState<ChatSession[]>(restoreSessions);
+  const [sessions, setSessions] = useState<ChatSession[]>(EMPTY_SESSIONS);
+  const [isLoaded, setIsLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
     null
   );
   const abortRef = useRef<AbortController | null>(null);
+  const skipNextSaveRef = useRef(true);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
-    // 스트리밍 중에는 청크마다 쓰지 않고 응답이 끝난 뒤 한 번만 기록한다.
-    if (streamingMessageId !== null) return;
-    saveSessions(sessions);
-  }, [sessions, streamingMessageId]);
+    if (!isHydrated) return;
+    let cancelled = false;
 
+    void (async () => {
+      const stored = await loadSessions();
+      if (cancelled) return;
+      setSessions(stored.length > 0 ? stored : [createSession()]);
+      skipNextSaveRef.current = stored.length > 0;
+      setIsLoaded(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated]);
+
+  useEffect(() => {
+    // 스트리밍 중·최초 로드 직후에는 쓰지 않는다.
+    if (!isLoaded || streamingMessageId !== null) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    void saveSessions(sessions);
+  }, [sessions, streamingMessageId, isLoaded]);
+
+  const ready = isHydrated && isLoaded;
   const activeId = selectedId ?? sessions[0]?.id ?? null;
   const activeSession = useMemo(
     () => sessions.find((session) => session.id === activeId) ?? null,
@@ -355,10 +373,10 @@ export function useChat() {
   );
 
   return {
-    sessions: isHydrated ? sessions : EMPTY_SESSIONS,
-    activeSession: isHydrated ? activeSession : null,
-    activeId: isHydrated ? activeId : null,
-    isHydrated,
+    sessions: ready ? sessions : EMPTY_SESSIONS,
+    activeSession: ready ? activeSession : null,
+    activeId: ready ? activeId : null,
+    isHydrated: ready,
     isStreaming: streamingMessageId !== null,
     createChat,
     selectChat,

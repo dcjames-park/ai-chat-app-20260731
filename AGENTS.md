@@ -28,8 +28,8 @@
 - **비밀 파일은 읽지 않는다.** 에이전트는 `.env*` 등 자격증명이 담긴 파일을 **열람·출력·복사·요약하지 않는다.** 상세는 아래 [비밀 파일 접근 금지](#비밀-파일-접근-금지) 참조.
 - **외부 API 호출은 서버 사이드 전용.** Gemini API 키와 MCP 서버 자격증명은 클라이언트 번들에 절대 노출하지 않는다. 브라우저에서 Gemini/MCP를 직접 호출하는 코드는 작성 금지.
 - **비밀값은 `.env.local`에만.** 키를 소스에 하드코딩하지 않고, `.env*`를 커밋하지 않는다. 클라이언트에서 읽어야 하는 값이 아니라면 `NEXT_PUBLIC_` 접두사를 붙이지 않는다.
-- **서버 DB / ORM 도입 금지 (MVP).** 영속화는 `localStorage`만 사용한다. Drizzle, Prisma, 외부 DB 추가는 사용자 승인 없이 진행하지 않는다.
-- **데이터 변경 권한 없음.** 데이터 마이그레이션이나 사용자 데이터 삭제/변형은 에이전트가 실행하지 않는다. 제안까지만 한다.
+- **영속화는 Supabase.** 채팅 세션/메시지와 MCP 서버 설정은 `@supabase/supabase-js`로 `chat_sessions` / `chat_messages` / `mcp_servers`에 저장한다. 클라이언트에는 `NEXT_PUBLIC_SUPABASE_URL`·`NEXT_PUBLIC_SUPABASE_ANON_KEY`만 노출한다. Drizzle/Prisma 등 ORM은 사용자 승인 없이 추가하지 않는다.
+- **데이터 변경 권한 없음.** 운영 사용자 데이터 삭제/변형은 에이전트가 실행하지 않는다. 스키마 마이그레이션·시드는 사용자가 요청한 경우에만 Supabase MCP로 수행한다.
 
 ### 비밀 파일 접근 금지
 
@@ -82,12 +82,12 @@ MCP Host 겸 Client로 동작하는 AI 채팅 애플리케이션. 사용자가 �
 - UI: shadcn/ui + Lucide (도입 시점에 `pnpm dlx shadcn@latest init`)
 - LLM: Gemini API (서버 사이드 전용, 어댑터 계층으로 교체 가능하게 유지)
 - 스트리밍: Route Handler + SSE
-- 저장소: `localStorage` (MVP)
+- 저장소: Supabase (`chat_sessions`, `chat_messages`, `mcp_servers`) + `@supabase/supabase-js`
 - 배포: Vercel
 
 ### 현재 상태
 
-채팅 UI, SSE 스트리밍 Route Handler(`app/api/chat/stream`), Gemini 어댑터, MCP 서버 관리 UI(`/mcp`)가 구현되어 있다. `/mcp`는 `localStorage` 설정 CRUD를 제공하고, 서버 사이드 세션 매니저(`app/_lib/mcp/session-manager.ts`, `@modelcontextprotocol/sdk`)가 Streamable HTTP/stdio 트랜스포트로 실제 연결을 맺는다. 연결 상태(connected/disconnected/error)는 SSE(`app/api/mcp/events`)로 실시간 전파되며, 트랜스포트가 예기치 않게 끊기거나 오류가 나면(예: stdio 프로세스 종료) 사용자 조작 없이도 자동으로 반영된다. 서버별 tool/prompt/resource 목록을 조회·표시하고, 각각을 UI에서 직접 테스트(도구 실행, 프롬프트 실행, 리소스 미리보기)할 수 있다. 채팅(`app/_lib/llm/chat-agent.ts`)은 연결된 MCP 도구를 Gemini function calling으로 자동 선택·실행하며, SSE로 실행 중/완료(실패) 상태를 표시한 뒤 결과가 반영된 답변을 스트리밍한다. MCP 프롬프트를 채팅 `/` 힌트에 붙이는 연동은 아직 미구현이다.
+채팅 UI, SSE 스트리밍 Route Handler(`app/api/chat/stream`), Gemini 어댑터, MCP 서버 관리 UI(`/mcp`)가 구현되어 있다. `/mcp`는 Supabase에 저장된 서버 설정 CRUD를 제공하고, 서버 사이드 세션 매니저(`app/_lib/mcp/session-manager.ts`, `@modelcontextprotocol/sdk`)가 Streamable HTTP/stdio 트랜스포트로 실제 연결을 맺는다. 연결 상태(connected/disconnected/error)는 SSE(`app/api/mcp/events`)로 실시간 전파되며, 트랜스포트가 예기치 않게 끊기거나 오류가 나면(예: stdio 프로세스 종료) 사용자 조작 없이도 자동으로 반영된다. 서버별 tool/prompt/resource 목록을 조회·표시하고, 각각을 UI에서 직접 테스트(도구 실행, 프롬프트 실행, 리소스 미리보기)할 수 있다. 채팅(`app/_lib/llm/chat-agent.ts`)은 연결된 MCP 도구를 Gemini function calling으로 자동 선택·실행하며, SSE로 실행 중/완료(실패) 상태를 표시한 뒤 결과가 반영된 답변을 스트리밍한다. MCP 프롬프트를 채팅 `/` 힌트에 붙이는 연동은 아직 미구현이다.
 
 ## Standards & References
 

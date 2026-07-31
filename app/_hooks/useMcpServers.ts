@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { loadMcpServers, saveMcpServers } from "@/app/_lib/mcp-storage";
 import type { McpServer, McpServerInput } from "@/app/_lib/types";
 
@@ -8,11 +8,6 @@ const EMPTY_SERVERS: McpServer[] = [];
 
 function createId(): string {
   return `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function restoreServers(): McpServer[] {
-  if (typeof window === "undefined") return EMPTY_SERVERS;
-  return loadMcpServers();
 }
 
 function subscribeToNothing(): () => void {
@@ -26,12 +21,35 @@ export function useMcpServers() {
     () => true,
     () => false
   );
-  const [servers, setServers] = useState<McpServer[]>(restoreServers);
+  const [servers, setServers] = useState<McpServer[]>(EMPTY_SERVERS);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const skipNextSaveRef = useRef(true);
 
   useEffect(() => {
     if (!isHydrated) return;
-    saveMcpServers(servers);
-  }, [servers, isHydrated]);
+    let cancelled = false;
+
+    void (async () => {
+      const stored = await loadMcpServers();
+      if (cancelled) return;
+      setServers(stored);
+      skipNextSaveRef.current = true;
+      setIsLoaded(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    void saveMcpServers(servers);
+  }, [servers, isLoaded]);
 
   const createServer = useCallback((input: McpServerInput) => {
     const now = new Date().toISOString();
@@ -65,9 +83,11 @@ export function useMcpServers() {
     );
   }, []);
 
+  const ready = isHydrated && isLoaded;
+
   return {
-    servers: isHydrated ? servers : EMPTY_SERVERS,
-    isHydrated,
+    servers: ready ? servers : EMPTY_SERVERS,
+    isHydrated: ready,
     createServer,
     updateServer,
     removeServer,

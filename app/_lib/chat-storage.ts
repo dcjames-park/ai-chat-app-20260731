@@ -1,83 +1,197 @@
-import type { ChatMessage, ChatSession } from "@/app/_lib/types";
+import type { ChatMessage, ChatSession, McpImageContent } from "@/app/_lib/types";
+import {
+  getSupabaseBrowserClient,
+  isSupabaseConfigured,
+} from "@/app/_lib/supabase/client";
+import type { Json } from "@/app/_lib/supabase/database.types";
 
-const STORAGE_KEY = "ai-memo:sessions:v1";
+export async function loadSessions(): Promise<ChatSession[]> {
+  if (!isSupabaseConfigured()) return [];
 
-export function loadSessions(): ChatSession[] {
-  if (typeof window === "undefined") return [];
+  const supabase = getSupabaseBrowserClient();
+  const { data: sessions, error: sessionError } = await supabase
+    .from("chat_sessions")
+    .select("id, title, updated_at")
+    .order("updated_at", { ascending: false });
 
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-
-    return parsed
-      .map(toSession)
-      .filter((session): session is ChatSession => session !== null);
-  } catch {
+  if (sessionError) {
+    console.error("[chat-storage] load sessions failed", sessionError.message);
     return [];
   }
+
+  if (!sessions || sessions.length === 0) return [];
+
+  const { data: messages, error: messageError } = await supabase
+    .from("chat_messages")
+    .select("id, session_id, role, content, status, created_at, images")
+    .in(
+      "session_id",
+      sessions.map((session) => session.id)
+    )
+    .order("created_at", { ascending: true });
+
+  if (messageError) {
+    console.error("[chat-storage] load messages failed", messageError.message);
+    return sessions.map((session) => ({
+      id: session.id,
+      title: session.title,
+      updatedAt: session.updated_at,
+      messages: [],
+    }));
+  }
+
+  const messagesBySession = new Map<string, ChatMessage[]>();
+  for (const row of messages ?? []) {
+    const list = messagesBySession.get(row.session_id) ?? [];
+    list.push(toChatMessage(row));
+    messagesBySession.set(row.session_id, list);
+  }
+
+  return sessions.map((session) => ({
+    id: session.id,
+    title: session.title,
+    updatedAt: session.updated_at,
+    messages: messagesBySession.get(session.id) ?? [],
+  }));
 }
 
-export function saveSessions(sessions: ChatSession[]): void {
-  if (typeof window === "undefined") return;
+/**
+ * 전체 세션 스냅샷을 DB에 맞춘다. 스트리밍 중에는 호출하지 않는다.
+ */
+export async function saveSessions(sessions: ChatSession[]): Promise<void> {
+  if (!isSupabaseConfigured()) return;
 
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
-  } catch {
-    // 용량 초과나 프라이빗 모드에서는 저장을 포기하고 메모리 상태만 유지한다.
+  const supabase = getSupabaseBrowserClient();
+  const { data: existing, error: existingError } = await supabase
+    .from("chat_sessions")
+    .select("id");
+
+  if (existingError) {
+    console.error("[chat-storage] list sessions failed", existingError.message);
+    return;
+  }
+
+  const nextIds = new Set(sessions.map((session) => session.id));
+  const removeIds = (existing ?? [])
+    .map((row) => row.id)
+    .filter((id) => !nextIds.has(id));
+
+  if (removeIds.length > 0) {
+    const { error } = await supabase
+      .from("chat_sessions")
+      .delete()
+      .in("id", removeIds);
+    if (error) {
+      console.error("[chat-storage] delete sessions failed", error.message);
+      return;
+    }
+  }
+
+  if (sessions.length === 0) return;
+
+  const { error: upsertSessionError } = await supabase
+    .from("chat_sessions")
+    .upsert(
+      sessions.map((session) => ({
+        id: session.id,
+        title: session.title,
+        updated_at: session.updatedAt,
+      })),
+      { onConflict: "id" }
+    );
+
+  if (upsertSessionError) {
+    console.error(
+      "[chat-storage] upsert sessions failed",
+      upsertSessionError.message
+    );
+    return;
+  }
+
+  for (const session of sessions) {
+    await syncSessionMessages(session);
   }
 }
 
-function toSession(value: unknown): ChatSession | null {
-  if (typeof value !== "object" || value === null) return null;
+async function syncSessionMessages(session: ChatSession): Promise<void> {
+  const supabase = getSupabaseBrowserClient();
+  const persisted = session.messages.map((message) => ({
+    ...message,
+    status:
+      message.status === "streaming" ? ("complete" as const) : message.status,
+  }));
 
-  const { id, title, updatedAt, messages } = value as Record<string, unknown>;
-  if (typeof id !== "string" || id.length === 0) return null;
+  const { data: existing, error: existingError } = await supabase
+    .from("chat_messages")
+    .select("id")
+    .eq("session_id", session.id);
 
+  if (existingError) {
+    console.error("[chat-storage] list messages failed", existingError.message);
+    return;
+  }
+
+  const nextIds = new Set(persisted.map((message) => message.id));
+  const removeIds = (existing ?? [])
+    .map((row) => row.id)
+    .filter((id) => !nextIds.has(id));
+
+  if (removeIds.length > 0) {
+    const { error } = await supabase
+      .from("chat_messages")
+      .delete()
+      .in("id", removeIds);
+    if (error) {
+      console.error("[chat-storage] delete messages failed", error.message);
+      return;
+    }
+  }
+
+  if (persisted.length === 0) return;
+
+  const { error } = await supabase.from("chat_messages").upsert(
+    persisted.map((message) => ({
+      id: message.id,
+      session_id: session.id,
+      role: message.role,
+      content: message.content,
+      status: message.status,
+      created_at: message.createdAt,
+      images: toJsonImages(message.images),
+    })),
+    { onConflict: "id" }
+  );
+
+  if (error) {
+    console.error("[chat-storage] upsert messages failed", error.message);
+  }
+}
+
+function toChatMessage(row: {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  status: "complete" | "streaming" | "error";
+  created_at: string;
+  images: Json | null;
+}): ChatMessage {
+  const images = toImages(row.images);
   return {
-    id,
-    title: typeof title === "string" && title.length > 0 ? title : "새 채팅",
-    updatedAt:
-      typeof updatedAt === "string" ? updatedAt : new Date().toISOString(),
-    messages: Array.isArray(messages)
-      ? messages
-          .map(toMessage)
-          .filter((message): message is ChatMessage => message !== null)
-      : [],
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    status: row.status === "error" ? "error" : "complete",
+    createdAt: row.created_at,
+    ...(images.length > 0 ? { images } : {}),
   };
 }
 
-function toMessage(value: unknown): ChatMessage | null {
-  if (typeof value !== "object" || value === null) return null;
-
-  const { id, role, content, status, createdAt, images } = value as Record<
-    string,
-    unknown
-  >;
-  if (typeof id !== "string" || id.length === 0) return null;
-  if (role !== "user" && role !== "assistant") return null;
-  if (typeof content !== "string") return null;
-
-  const parsedImages = toImages(images);
-
-  return {
-    id,
-    role,
-    content,
-    // 새로고침 이후에도 이어질 수 있는 스트리밍은 없다.
-    status: status === "error" ? "error" : "complete",
-    createdAt:
-      typeof createdAt === "string" ? createdAt : new Date().toISOString(),
-    ...(parsedImages.length > 0 ? { images: parsedImages } : {}),
-  };
-}
-
-function toImages(value: unknown): NonNullable<ChatMessage["images"]> {
+function toImages(value: Json | null): McpImageContent[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
-    if (typeof item !== "object" || item === null) return [];
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      return [];
+    }
     const { mimeType, data } = item as Record<string, unknown>;
     if (
       typeof mimeType !== "string" ||
@@ -89,4 +203,14 @@ function toImages(value: unknown): NonNullable<ChatMessage["images"]> {
     }
     return [{ mimeType, data }];
   });
+}
+
+function toJsonImages(
+  images: ChatMessage["images"]
+): Json | null {
+  if (!images || images.length === 0) return null;
+  return images.map((image) => ({
+    mimeType: image.mimeType,
+    data: image.data,
+  }));
 }

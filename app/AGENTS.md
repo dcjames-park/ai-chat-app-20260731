@@ -38,11 +38,12 @@ Route Handler는 상류 에러를 그대로 흘리지 않고 통일된 형태로
 - `5xx` / 네트워크 실패 → 일시적 오류로 표시하고 재시도 경로 제공.
 - 응답 바디는 `{ code, message }` 형태로 고정하고, 원문 에러는 서버 로그에만 남긴다.
 
-## Storage (localStorage)
+## Storage (Supabase)
 
-- 접근은 클라이언트 훅 한 곳으로 감싼다. 컴포넌트에서 `localStorage`를 직접 호출하지 마라 (SSR 시 `window` 미정의).
-- 저장 범위: MCP 서버 메타데이터, 최근 세션 1개. 토큰/API 키 저장은 지양하고, 불가피하면 공용 PC 경고 배너를 함께 노출한다.
+- 채팅·MCP 설정 영속화는 `app/_lib/chat-storage.ts`, `app/_lib/mcp-storage.ts`와 클라이언트 훅에서만 접근한다. 컴포넌트에서 Supabase 클라이언트를 직접 호출하지 마라.
+- 브라우저 클라이언트는 `app/_lib/supabase/client.ts`의 `getSupabaseBrowserClient()`만 사용한다. URL/anon 키는 `NEXT_PUBLIC_SUPABASE_*`로만 읽는다.
 - 파싱은 항상 방어적으로 한다. 스키마 불일치나 손상된 값은 무시하고 기본값으로 복구한다.
+- MVP는 인증 없이 anon RLS 전체 허용이다. 멀티유저 인증을 넣기 전에는 공개 데이터로 취급한다.
 
 ## Local Golden Rules
 
