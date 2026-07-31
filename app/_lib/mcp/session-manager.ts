@@ -1,0 +1,524 @@
+import "server-only";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type {
+  McpConnectionSnapshot,
+  McpImageContent,
+  McpKeyValue,
+  McpPromptArgument,
+  McpPromptInfo,
+  McpPromptResult,
+  McpResourceContent,
+  McpResourceInfo,
+  McpServer,
+  McpToolCallResult,
+  McpToolInfo,
+  McpToolProperty,
+} from "@/app/_lib/types";
+
+const IMAGE_MIME_PREFIX = "image/";
+
+interface McpSession {
+  client: Client | null;
+  snapshot: McpConnectionSnapshot;
+}
+
+type Listener = (snapshots: McpConnectionSnapshot[]) => void;
+
+type GlobalWithMcp = typeof globalThis & {
+  __aiMemoMcpSessions?: Map<string, McpSession>;
+  __aiMemoMcpListeners?: Set<Listener>;
+};
+
+function getSessions(): Map<string, McpSession> {
+  const globalStore = globalThis as GlobalWithMcp;
+  globalStore.__aiMemoMcpSessions ??= new Map();
+  return globalStore.__aiMemoMcpSessions;
+}
+
+function getListeners(): Set<Listener> {
+  const globalStore = globalThis as GlobalWithMcp;
+  globalStore.__aiMemoMcpListeners ??= new Set();
+  return globalStore.__aiMemoMcpListeners;
+}
+
+export function subscribeMcpConnections(listener: Listener): () => void {
+  const listeners = getListeners();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function emit(): void {
+  const snapshots = listMcpConnections();
+  for (const listener of getListeners()) {
+    listener(snapshots);
+  }
+}
+
+function setSnapshot(
+  id: string,
+  patch: Partial<McpConnectionSnapshot> & Pick<McpConnectionSnapshot, "name">
+): McpConnectionSnapshot {
+  const sessions = getSessions();
+  const existing = sessions.get(id);
+  const base: McpConnectionSnapshot = existing?.snapshot ?? {
+    id,
+    name: patch.name,
+    status: "disconnected",
+    errorMessage: null,
+    tools: [],
+    prompts: [],
+    resources: [],
+    connectedAt: null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const snapshot: McpConnectionSnapshot = {
+    ...base,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+
+  sessions.set(id, { client: existing?.client ?? null, snapshot });
+  return snapshot;
+}
+
+export function listMcpConnections(): McpConnectionSnapshot[] {
+  return Array.from(getSessions().values()).map((session) => session.snapshot);
+}
+
+export function getMcpConnection(id: string): McpConnectionSnapshot | null {
+  return getSessions().get(id)?.snapshot ?? null;
+}
+
+/** 사용자가 명시적으로 끄거나 삭제한 연결은 흔적을 남기지 않는다. */
+export function forgetMcpConnection(id: string): void {
+  getSessions().delete(id);
+  emit();
+}
+
+export async function connectMcpServer(
+  server: McpServer
+): Promise<McpConnectionSnapshot> {
+  await closeExistingClient(server.id);
+
+  const client = new Client({ name: "ai-memo-app", version: "0.1.0" });
+  const transport = createTransport(server);
+
+  client.onclose = () => handleUnexpectedClose(server.id);
+  client.onerror = (error) => handleUnexpectedError(server.id, error);
+
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    try {
+      await client.close();
+    } catch {
+      // 연결 실패 후 정리 중 발생한 오류는 무시한다.
+    }
+    setSnapshot(server.id, {
+      name: server.name,
+      status: "error",
+      errorMessage: toErrorMessage(error),
+    });
+    emit();
+    throw error;
+  }
+
+  const capabilities = await fetchCapabilities(client);
+  const sessions = getSessions();
+  const snapshot = setSnapshot(server.id, {
+    name: server.name,
+    status: "connected",
+    errorMessage: null,
+    connectedAt: new Date().toISOString(),
+    ...capabilities,
+  });
+  sessions.set(server.id, { client, snapshot });
+  emit();
+  return snapshot;
+}
+
+export async function refreshMcpCapabilities(
+  id: string
+): Promise<McpConnectionSnapshot | null> {
+  const session = getSessions().get(id);
+  if (!session?.client || session.snapshot.status !== "connected") {
+    return session?.snapshot ?? null;
+  }
+
+  const capabilities = await fetchCapabilities(session.client);
+  const snapshot = setSnapshot(id, {
+    name: session.snapshot.name,
+    status: "connected",
+    ...capabilities,
+  });
+  session.snapshot = snapshot;
+  emit();
+  return snapshot;
+}
+
+export async function disconnectMcpServer(id: string): Promise<boolean> {
+  const sessions = getSessions();
+  const session = sessions.get(id);
+  if (!session) return false;
+
+  sessions.delete(id);
+
+  if (session.client) {
+    try {
+      await session.client.close();
+    } catch {
+      // 이미 끊긴 연결일 수 있다.
+    }
+  }
+
+  emit();
+  return true;
+}
+
+async function closeExistingClient(id: string): Promise<void> {
+  const sessions = getSessions();
+  const session = sessions.get(id);
+  if (!session) return;
+
+  sessions.delete(id);
+  if (session.client) {
+    try {
+      await session.client.close();
+    } catch {
+      // 재연결 전 정리이므로 실패해도 무시한다.
+    }
+  }
+}
+
+function handleUnexpectedClose(id: string): void {
+  const session = getSessions().get(id);
+  if (!session || session.snapshot.status !== "connected") return;
+
+  const snapshot = setSnapshot(id, {
+    name: session.snapshot.name,
+    status: "disconnected",
+    errorMessage: null,
+  });
+  getSessions().set(id, { client: null, snapshot });
+  emit();
+}
+
+function handleUnexpectedError(id: string, error: Error): void {
+  const session = getSessions().get(id);
+  if (!session) return;
+
+  const snapshot = setSnapshot(id, {
+    name: session.snapshot.name,
+    status: "error",
+    errorMessage: toErrorMessage(error),
+  });
+  getSessions().set(id, { client: null, snapshot });
+  emit();
+}
+
+export async function callMcpTool(params: {
+  serverId: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+}): Promise<McpToolCallResult> {
+  const client = requireClient(params.serverId);
+
+  const result = await client.callTool({
+    name: params.toolName,
+    arguments: params.arguments,
+  });
+
+  return {
+    isError: Boolean(result.isError),
+    text: formatToolResult(result),
+    images: extractToolResultImages(result),
+  };
+}
+
+export async function getMcpPrompt(params: {
+  serverId: string;
+  promptName: string;
+  arguments: Record<string, string>;
+}): Promise<McpPromptResult> {
+  const client = requireClient(params.serverId);
+
+  const result = await client.getPrompt({
+    name: params.promptName,
+    arguments: params.arguments,
+  });
+
+  const text = result.messages
+    .map((message) => {
+      if (message.content.type === "text") {
+        return `[${message.role}] ${message.content.text}`;
+      }
+      return `[${message.role}] (${message.content.type})`;
+    })
+    .join("\n\n");
+
+  return { text };
+}
+
+export async function readMcpResource(params: {
+  serverId: string;
+  uri: string;
+}): Promise<McpResourceContent> {
+  const client = requireClient(params.serverId);
+
+  const result = await client.readResource({ uri: params.uri });
+  const first = result.contents[0];
+
+  if (!first) {
+    return {
+      uri: params.uri,
+      mimeType: "",
+      text: "(내용 없음)",
+      isBinary: false,
+      image: null,
+    };
+  }
+
+  if ("text" in first) {
+    return {
+      uri: first.uri,
+      mimeType: first.mimeType ?? "",
+      text: first.text,
+      isBinary: false,
+      image: null,
+    };
+  }
+
+  const mimeType = first.mimeType ?? "";
+  const isImage = mimeType.startsWith(IMAGE_MIME_PREFIX);
+
+  return {
+    uri: first.uri,
+    mimeType,
+    text: isImage
+      ? ""
+      : `(바이너리 데이터, base64 ${first.blob.length}자)`,
+    isBinary: true,
+    image: isImage ? { mimeType, data: first.blob } : null,
+  };
+}
+
+function requireClient(id: string): Client {
+  const session = getSessions().get(id);
+  if (!session?.client || session.snapshot.status !== "connected") {
+    throw new Error("MCP connection not found");
+  }
+  return session.client;
+}
+
+async function fetchCapabilities(client: Client): Promise<{
+  tools: McpToolInfo[];
+  prompts: McpPromptInfo[];
+  resources: McpResourceInfo[];
+}> {
+  const [tools, prompts, resources] = await Promise.all([
+    fetchTools(client),
+    fetchPrompts(client),
+    fetchResources(client),
+  ]);
+  return { tools, prompts, resources };
+}
+
+async function fetchTools(client: Client): Promise<McpToolInfo[]> {
+  try {
+    const listed = await client.listTools();
+    return listed.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description?.trim() || tool.title?.trim() || "",
+      properties: toToolProperties(tool.inputSchema),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPrompts(client: Client): Promise<McpPromptInfo[]> {
+  try {
+    const listed = await client.listPrompts();
+    return listed.prompts.map((prompt) => ({
+      name: prompt.name,
+      description: prompt.description?.trim() ?? "",
+      arguments: toPromptArguments(prompt.arguments),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchResources(client: Client): Promise<McpResourceInfo[]> {
+  try {
+    const listed = await client.listResources();
+    return listed.resources.map((resource) => ({
+      uri: resource.uri,
+      name: resource.name,
+      description: resource.description?.trim() ?? "",
+      mimeType: resource.mimeType ?? "",
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function toPromptArguments(
+  args:
+    | { name: string; description?: string; required?: boolean }[]
+    | undefined
+): McpPromptArgument[] {
+  if (!args) return [];
+  return args.map((arg) => ({
+    name: arg.name,
+    description: arg.description?.trim() ?? "",
+    required: arg.required === true,
+  }));
+}
+
+function toToolProperties(inputSchema: {
+  properties?: Record<string, object> | undefined;
+  required?: string[] | undefined;
+}): McpToolProperty[] {
+  const properties = inputSchema.properties ?? {};
+  const required = new Set(inputSchema.required ?? []);
+
+  return Object.entries(properties).map(([name, schema]) => {
+    const property = schema as Record<string, unknown>;
+    const typeValue = property.type;
+    return {
+      name,
+      type: typeof typeValue === "string" ? typeValue : "string",
+      description:
+        typeof property.description === "string" ? property.description : "",
+      required: required.has(name),
+    };
+  });
+}
+
+function extractToolResultImages(result: {
+  content?: unknown;
+  structuredContent?: unknown;
+  toolResult?: unknown;
+  isError?: boolean;
+}): McpImageContent[] {
+  if (!Array.isArray(result.content)) return [];
+
+  return result.content
+    .map((part) => {
+      if (typeof part !== "object" || part === null) return null;
+      const item = part as Record<string, unknown>;
+      if (
+        item.type === "image" &&
+        typeof item.data === "string" &&
+        typeof item.mimeType === "string"
+      ) {
+        return { mimeType: item.mimeType, data: item.data };
+      }
+      return null;
+    })
+    .filter((item): item is McpImageContent => item !== null);
+}
+
+function formatToolResult(result: {
+  content?: unknown;
+  structuredContent?: unknown;
+  toolResult?: unknown;
+  isError?: boolean;
+}): string {
+  if (Array.isArray(result.content)) {
+    const texts = result.content
+      .map((part) => {
+        if (typeof part !== "object" || part === null) return null;
+        const item = part as Record<string, unknown>;
+        if (item.type === "text" && typeof item.text === "string") {
+          return item.text;
+        }
+        if (item.type === "image") {
+          return null;
+        }
+        if (item.type === "resource" && typeof item.resource === "object") {
+          return JSON.stringify(item.resource, null, 2);
+        }
+        return JSON.stringify(item, null, 2);
+      })
+      .filter((text): text is string => Boolean(text));
+
+    if (texts.length > 0) return texts.join("\n\n");
+
+    const hasOnlyImages = result.content.every((part) => {
+      if (typeof part !== "object" || part === null) return false;
+      return (part as Record<string, unknown>).type === "image";
+    });
+    if (hasOnlyImages && result.content.length > 0) return "";
+  }
+
+  if (result.structuredContent !== undefined) {
+    return JSON.stringify(result.structuredContent, null, 2);
+  }
+
+  if ("toolResult" in result) {
+    return JSON.stringify(result.toolResult, null, 2);
+  }
+
+  return JSON.stringify(result, null, 2);
+}
+
+function createTransport(server: McpServer): Transport {
+  if (server.transport === "streamable-http") {
+    const url = server.http?.url?.trim();
+    if (!url) {
+      throw new Error("Missing Streamable HTTP URL");
+    }
+
+    return new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: {
+        headers: toHeaderRecord(server.http?.headers ?? []),
+      },
+    });
+  }
+
+  const command = server.stdio?.command?.trim();
+  if (!command) {
+    throw new Error("Missing stdio command");
+  }
+
+  return new StdioClientTransport({
+    command,
+    args: server.stdio?.args ?? [],
+    cwd: server.stdio?.cwd?.trim() || undefined,
+    env: toEnvRecord(server.stdio?.env ?? []),
+    stderr: "pipe",
+  });
+}
+
+function toHeaderRecord(entries: McpKeyValue[]): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const entry of entries) {
+    const key = entry.key.trim();
+    if (!key) continue;
+    headers[key] = entry.value;
+  }
+  return headers;
+}
+
+function toEnvRecord(entries: McpKeyValue[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of entries) {
+    const key = entry.key.trim();
+    if (!key) continue;
+    env[key] = entry.value;
+  }
+  return env;
+}
+
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Unknown MCP error";
+}
