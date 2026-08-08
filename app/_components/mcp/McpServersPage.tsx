@@ -77,11 +77,11 @@ export function McpServersPage() {
           <Link
             href="/"
             className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "mcp-back self-start"
+              buttonVariants({ variant: "secondary", size: "sm" }),
+              "mcp-back self-start rounded-full px-3"
             )}
           >
-            <ArrowLeft />
+            <ArrowLeft className="size-4" />
             채팅으로 돌아가기
           </Link>
 

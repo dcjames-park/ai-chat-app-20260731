@@ -62,7 +62,7 @@ export function ChatHeader({
         type="button"
         variant="ghost"
         size="icon"
-        className="text-muted-foreground hover:text-foreground"
+        className="text-muted-foreground hover:text-foreground md:hidden"
         aria-label="로그아웃"
         disabled={isSigningOut}
         onClick={() => void handleSignOut()}

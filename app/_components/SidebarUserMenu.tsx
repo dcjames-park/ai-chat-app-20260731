@@ -23,7 +23,7 @@ export function SidebarUserMenu({ user }: SidebarUserMenuProps) {
   }
 
   return (
-    <div className="border-t border-sky-200/80 p-2">
+    <div className="shrink-0 border-t border-sky-200/80 p-2">
       <div className="flex items-center gap-2 rounded-xl px-2 py-2 hover:bg-sky-100/60">
         <Avatar size="sm">
           {user.avatarUrl ? (

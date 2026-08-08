@@ -3,6 +3,10 @@
 import { useState } from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
+import {
+  OAUTH_NEXT_COOKIE,
+  sanitizeNextPath,
+} from "@/app/_lib/auth/oauth-next";
 import { getSupabaseBrowserClient } from "@/app/_lib/supabase/client";
 
 interface LoginFormProps {
@@ -20,15 +24,15 @@ export function LoginForm({ nextPath, errorMessage }: LoginFormProps) {
 
     try {
       const supabase = getSupabaseBrowserClient();
-      const redirectTo = new URL("/auth/callback", window.location.origin);
-      if (nextPath.startsWith("/")) {
-        redirectTo.searchParams.set("next", nextPath);
-      }
+      // redirectTo에 query를 붙이면 Supabase allow list 매칭이 실패하고
+      // Site URL(운영 도메인)로 폴백된다. next 경로는 쿠키로만 전달한다.
+      const safeNext = sanitizeNextPath(nextPath);
+      document.cookie = `${OAUTH_NEXT_COOKIE}=${encodeURIComponent(safeNext)}; Path=/; Max-Age=600; SameSite=Lax`;
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: redirectTo.toString(),
+          redirectTo: `${window.location.origin}/auth/callback`,
         },
       });
 

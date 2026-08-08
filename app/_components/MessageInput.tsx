@@ -96,9 +96,27 @@ export const MessageInput = forwardRef<HTMLTextAreaElement, MessageInputProps>(
             </TooltipContent>
           </Tooltip>
         </div>
-        <p className="mx-auto mt-2 text-center text-[11px] text-muted-foreground/80">
-          AI는 실수할 수 있습니다. 중요한 정보는 확인해 주세요.
-        </p>
+        <div
+          className="mx-auto mt-2.5 flex flex-col items-center gap-0.5 px-2 text-center text-[11px] leading-relaxed text-muted-foreground/75 sm:flex-row sm:justify-center sm:gap-0"
+          style={{ maxWidth: "var(--chat-max)" }}
+        >
+          <span className="text-muted-foreground/85">
+            AI는 실수할 수 있습니다. 중요한 정보는 확인해 주세요.
+          </span>
+          <span
+            aria-hidden
+            className="mx-2.5 hidden h-2.5 w-px bg-muted-foreground/25 sm:inline-block"
+          />
+          <span>
+            문의{" "}
+            <a
+              href="mailto:dcjames.park@gmail.com"
+              className="font-medium text-sky-800/80 underline decoration-sky-700/25 underline-offset-2 transition-colors hover:text-sky-950 hover:decoration-sky-700/50"
+            >
+              dcjames.park@gmail.com
+            </a>
+          </span>
+        </div>
       </div>
     );
   }

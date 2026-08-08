@@ -87,44 +87,49 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="px-4 pb-1 pt-2">
-        <p className="text-[11px] font-medium tracking-wide text-sky-800/70 uppercase">
-          최근
-        </p>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <section className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 px-4 pb-1 pt-2">
+            <p className="text-[11px] font-medium tracking-wide text-sky-800/70 uppercase">
+              최근
+            </p>
+          </div>
+
+          <ScrollArea className="min-h-0 flex-1 px-2">
+            <div className="flex flex-col gap-0.5 py-1 pb-4">
+              {isLoading ? (
+                <div
+                  className="flex flex-col gap-1.5 px-2 py-1"
+                  role="status"
+                  aria-label="채팅 목록을 불러오는 중"
+                >
+                  <Skeleton className="h-8 w-full rounded-lg" />
+                  <Skeleton className="h-8 w-4/5 rounded-lg" />
+                  <Skeleton className="h-8 w-3/5 rounded-lg" />
+                </div>
+              ) : filtered.length === 0 ? (
+                <p className="px-2 py-6 text-center text-xs text-sky-800/60">
+                  검색 결과가 없어요
+                </p>
+              ) : (
+                filtered.map((session) => (
+                  <SidebarChatItem
+                    key={session.id}
+                    session={session}
+                    active={session.id === activeId}
+                    onSelect={() => onSelect(session.id)}
+                    onRename={(title) => onRename(session.id, title)}
+                    onDelete={() => onDelete(session.id)}
+                  />
+                ))
+              )}
+            </div>
+          </ScrollArea>
+        </section>
+
+        <SidebarMcpTools connections={mcpConnections} isAdmin={isAdmin} />
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 px-2">
-        <div className="flex flex-col gap-0.5 py-1 pb-4">
-          {isLoading ? (
-            <div
-              className="flex flex-col gap-1.5 px-2 py-1"
-              role="status"
-              aria-label="채팅 목록을 불러오는 중"
-            >
-              <Skeleton className="h-8 w-full rounded-lg" />
-              <Skeleton className="h-8 w-4/5 rounded-lg" />
-              <Skeleton className="h-8 w-3/5 rounded-lg" />
-            </div>
-          ) : filtered.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-sky-800/60">
-              검색 결과가 없어요
-            </p>
-          ) : (
-            filtered.map((session) => (
-              <SidebarChatItem
-                key={session.id}
-                session={session}
-                active={session.id === activeId}
-                onSelect={() => onSelect(session.id)}
-                onRename={(title) => onRename(session.id, title)}
-                onDelete={() => onDelete(session.id)}
-              />
-            ))
-          )}
-        </div>
-      </ScrollArea>
-
-      <SidebarMcpTools connections={mcpConnections} isAdmin={isAdmin} />
       <SidebarUserMenu user={user} />
     </div>
   );

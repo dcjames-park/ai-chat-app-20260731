@@ -41,23 +41,11 @@ export function McpConnectionCard({
         compact ? "px-2.5 py-2.5" : "px-3 py-3"
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3
-            className={cn(
-              "truncate font-semibold text-sky-950",
-              compact ? "text-sm" : "text-sm"
-            )}
-          >
-            {connection.name}
-          </h3>
-          <StatusLabel status={connection.status} />
-        </div>
-        {isConnected ? (
-          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-            도구 {connection.tools.length}
-          </span>
-        ) : null}
+      <div className="min-w-0">
+        <h3 className="truncate text-sm font-semibold text-sky-950">
+          {connection.name}
+        </h3>
+        <StatusLabel status={connection.status} />
       </div>
 
       {connection.status === "error" && connection.errorMessage ? (
@@ -89,6 +77,7 @@ export function McpConnectionCard({
               description: prompt.description,
             }))}
             compact={compact}
+            showDescriptions
           />
           <CapabilityRow
             icon={<FileText className="size-3.5" />}
@@ -96,9 +85,12 @@ export function McpConnectionCard({
             count={connection.resources.length}
             items={connection.resources.map((resource) => ({
               name: resource.name,
-              description: resource.description,
+              description: resource.uri
+                ? [resource.description, resource.uri].filter(Boolean).join(" · ")
+                : resource.description,
             }))}
             compact={compact}
+            showDescriptions
           />
         </div>
       ) : null}
@@ -158,9 +150,14 @@ function CapabilityRow({
                   {item.name}
                 </p>
               )}
-              {showDescriptions && item.description ? (
-                <p className="mt-1 line-clamp-2 text-xs leading-snug text-sky-800/70">
-                  {item.description}
+              {showDescriptions ? (
+                <p
+                  className={cn(
+                    "mt-1 text-xs leading-snug text-sky-800/70",
+                    compact ? "line-clamp-2" : "line-clamp-3"
+                  )}
+                >
+                  {item.description?.trim() || "설명 없음"}
                 </p>
               ) : null}
             </li>
