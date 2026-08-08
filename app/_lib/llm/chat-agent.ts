@@ -388,8 +388,12 @@ function safeResponseText(response: {
 }
 
 async function* yieldInChunks(text: string): AsyncGenerator<ChatAgentEvent> {
-  const size = 48;
+  // 한 틱에 전부를 밀어내면 React/SSE가 묶여 한 번에 그려진다. 짧게 나눠 흘린다.
+  const size = 16;
   for (let index = 0; index < text.length; index += size) {
     yield { type: "delta", text: text.slice(index, index + size) };
+    if (index + size < text.length) {
+      await new Promise((resolve) => setTimeout(resolve, 18));
+    }
   }
 }

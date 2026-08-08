@@ -107,7 +107,7 @@ export function ChatWindow({
         onOpenSidebar={onOpenSidebar}
         onNewChat={onNewChat}
       />
-      <div className="min-h-0 flex-1">
+      <div key={session.id} className="chat-pane-enter min-h-0 flex-1">
         {isEmpty ? (
           <EmptyState onSuggestionSelect={handleSuggestionSelect} />
         ) : (
