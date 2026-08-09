@@ -157,19 +157,24 @@ function MeterRow({ meter }: { meter: ResourceMeter }) {
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-sky-100 dark:bg-muted">
         <div
-          className={cn(
-            "h-full rounded-full",
-            ratio >= 0.9
-              ? "bg-destructive"
-              : ratio >= 0.7
-                ? "bg-amber-500"
-                : "bg-sky-600 dark:bg-sky-400"
-          )}
+          className={cn("h-full rounded-full", meterBarClass(meter, ratio))}
           style={{ width: `${ratio * 100}%` }}
         />
       </div>
     </div>
   );
+}
+
+function meterBarClass(meter: ResourceMeter, ratio: number): string {
+  if (meter.polarity === "availability") {
+    if (ratio >= 0.9) return "bg-emerald-600 dark:bg-emerald-400";
+    if (ratio >= 0.5) return "bg-amber-500";
+    return "bg-destructive";
+  }
+
+  if (ratio >= 0.9) return "bg-destructive";
+  if (ratio >= 0.7) return "bg-amber-500";
+  return "bg-sky-600 dark:bg-sky-400";
 }
 
 function formatNumber(value: number): string {

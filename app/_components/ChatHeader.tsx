@@ -2,27 +2,18 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogOut, Menu, Plug, SquarePen, Waypoints } from "lucide-react";
+import { LogOut, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ArchitectureDialog } from "@/app/_components/ArchitectureDialog";
 import { getSupabaseBrowserClient } from "@/app/_lib/supabase/client";
 
 interface ChatHeaderProps {
   title: string;
   onOpenSidebar: () => void;
-  onOpenMcpStatus: () => void;
-  onNewChat: () => void;
 }
 
-export function ChatHeader({
-  title,
-  onOpenSidebar,
-  onOpenMcpStatus,
-  onNewChat,
-}: ChatHeaderProps) {
+export function ChatHeader({ title, onOpenSidebar }: ChatHeaderProps) {
   const router = useRouter();
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const [architectureOpen, setArchitectureOpen] = useState(false);
 
   async function handleSignOut() {
     if (isSigningOut) return;
@@ -58,45 +49,12 @@ export function ChatHeader({
         variant="ghost"
         size="icon"
         className="text-muted-foreground hover:text-foreground md:hidden"
-        aria-label="Architecture"
-        onClick={() => setArchitectureOpen(true)}
-      >
-        <Waypoints className="h-4 w-4" />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="text-muted-foreground hover:text-foreground md:hidden"
-        aria-label="MCP 연결 상태 보기"
-        onClick={onOpenMcpStatus}
-      >
-        <Plug className="h-4 w-4" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        className="text-muted-foreground hover:text-foreground md:hidden"
-        onClick={onNewChat}
-        aria-label="새 채팅"
-      >
-        <SquarePen className="h-4 w-4" />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="text-muted-foreground hover:text-foreground md:hidden"
         aria-label="로그아웃"
         disabled={isSigningOut}
         onClick={() => void handleSignOut()}
       >
         <LogOut className="h-4 w-4" />
       </Button>
-      <ArchitectureDialog
-        open={architectureOpen}
-        onOpenChange={setArchitectureOpen}
-      />
     </header>
   );
 }

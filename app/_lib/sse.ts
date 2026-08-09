@@ -13,6 +13,7 @@ export type ChatStreamEvent =
       serverName: string;
       isError?: boolean;
     }
+  | { type: "notice"; level: "success" | "error"; message: string }
   | { type: "image"; mimeType: string; data: string }
   | { type: "image_start"; id: string; mimeType: string }
   | { type: "image_chunk"; id: string; data: string }
@@ -94,6 +95,18 @@ function toChatStreamEvent(value: unknown): ChatStreamEvent | null {
       name: candidate.name,
       serverName: candidate.serverName,
       isError: candidate.isError === true,
+    };
+  }
+  if (
+    candidate.type === "notice" &&
+    (candidate.level === "success" || candidate.level === "error") &&
+    typeof candidate.message === "string" &&
+    candidate.message.length > 0
+  ) {
+    return {
+      type: "notice",
+      level: candidate.level,
+      message: candidate.message,
     };
   }
   if (

@@ -4,10 +4,12 @@ import { useState } from "react";
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
   Copy,
   MessageSquarePlus,
   RotateCcw,
   Sparkles,
+  TriangleAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownContent } from "@/app/_components/MarkdownContent";
@@ -19,7 +21,7 @@ import {
 } from "@/app/_lib/chat-message-parts";
 import { copyText } from "@/app/_lib/clipboard";
 import { cn } from "@/lib/utils";
-import type { ChatMessage } from "@/app/_lib/types";
+import type { ChatMessage, ChatNotice } from "@/app/_lib/types";
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -182,6 +184,7 @@ function AssistantMessageBody({ message }: { message: ChatMessage }) {
   const tools = message.toolCalls?.length
     ? message.toolCalls
     : legacy.tools;
+  const notices = message.notices ?? [];
   // 타자기 효과 중 옛 "실행 중…" 마커 조각이 본문에 잠깐 보이지 않게 제거
   const displayBody = splitAssistantContent(revealed).body;
   const isCatchingUp = revealed.length < message.content.length;
@@ -191,13 +194,15 @@ function AssistantMessageBody({ message }: { message: ChatMessage }) {
     isStreaming &&
     displayBody.length === 0 &&
     images.length === 0 &&
-    tools.length === 0
+    tools.length === 0 &&
+    notices.length === 0
   ) {
     return <TypingIndicator />;
   }
 
   return (
     <div className="relative space-y-3 pr-8">
+      {notices.length > 0 ? <StreamNotices notices={notices} /> : null}
       {tools.length > 0 ? <ToolCallCards tools={tools} /> : null}
       {displayBody.length > 0 ? (
         <MarkdownContent
@@ -243,6 +248,34 @@ function toImageSrc(mimeType: string, data: string): string {
   const trimmed = data.trim();
   if (trimmed.startsWith("data:")) return trimmed;
   return `data:${mimeType};base64,${trimmed}`;
+}
+
+function StreamNotices({ notices }: { notices: ChatNotice[] }) {
+  return (
+    <ul className="space-y-1.5" aria-live="polite">
+      {notices.map((notice) => {
+        const isSuccess = notice.level === "success";
+        return (
+          <li
+            key={notice.id}
+            className={cn(
+              "flex items-start gap-2 rounded-lg border px-2.5 py-2 text-xs",
+              isSuccess
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100"
+                : "border-destructive/30 bg-destructive/10 text-destructive"
+            )}
+          >
+            {isSuccess ? (
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            )}
+            <p className="min-w-0 flex-1 leading-snug">{notice.message}</p>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function TypingIndicator() {

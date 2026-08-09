@@ -22,7 +22,6 @@ interface ChatWindowProps {
   onRetry: (messageId: string) => void;
   onContinue: () => void;
   onOpenSidebar: () => void;
-  onOpenMcpStatus: () => void;
   onNewChat: () => void;
 }
 
@@ -36,7 +35,6 @@ export function ChatWindow({
   onRetry,
   onContinue,
   onOpenSidebar,
-  onOpenMcpStatus,
   onNewChat,
 }: ChatWindowProps) {
   const [draft, setDraft] = useState("");
@@ -63,8 +61,6 @@ export function ChatWindow({
         <ChatHeader
           title="MCP 를 통한 대화하기"
           onOpenSidebar={onOpenSidebar}
-          onOpenMcpStatus={onOpenMcpStatus}
-          onNewChat={onNewChat}
         />
         <div
           className="min-h-0 flex-1 px-4 py-8"
@@ -92,8 +88,6 @@ export function ChatWindow({
         <ChatHeader
           title="MCP 를 통한 대화하기"
           onOpenSidebar={onOpenSidebar}
-          onOpenMcpStatus={onOpenMcpStatus}
-          onNewChat={onNewChat}
         />
         <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 text-center">
           <div className="space-y-2">
@@ -120,8 +114,6 @@ export function ChatWindow({
       <ChatHeader
         title={session.title}
         onOpenSidebar={onOpenSidebar}
-        onOpenMcpStatus={onOpenMcpStatus}
-        onNewChat={onNewChat}
       />
       <div key={session.id} className="chat-pane-enter min-h-0 flex-1">
         {isEmpty ? (

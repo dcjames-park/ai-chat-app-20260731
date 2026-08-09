@@ -10,6 +10,14 @@ export interface ChatToolCall {
   status: ChatToolCallStatus;
 }
 
+export type ChatNoticeLevel = "success" | "error";
+
+export interface ChatNotice {
+  id: string;
+  level: ChatNoticeLevel;
+  message: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: MessageRole;
@@ -20,6 +28,8 @@ export interface ChatMessage {
   images?: McpImageContent[];
   /** 스트리밍 중 도구 상태. content에 실행 중 문구를 넣지 않는다. */
   toolCalls?: ChatToolCall[];
+  /** MCP 자동 연결 등 스트림 안내. 본문과 분리해 표시한다. */
+  notices?: ChatNotice[];
 }
 
 export interface ChatSession {

@@ -61,6 +61,7 @@ async function buildMcpMeters(): Promise<ResourceMeter[]> {
         used: connected,
         limit: Math.max(registered, connected),
         unit: "대",
+        polarity: "availability",
       },
     ];
   } catch {
@@ -76,6 +77,7 @@ async function buildMcpMeters(): Promise<ResourceMeter[]> {
         used: connected,
         limit: connections.length,
         unit: "대",
+        polarity: "availability",
       },
     ];
   }

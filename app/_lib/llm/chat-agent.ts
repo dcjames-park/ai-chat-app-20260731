@@ -3,19 +3,28 @@ import "server-only";
 import {
   FunctionCallingConfigMode,
   type Content,
-  type FunctionCall,
   type Part,
 } from "@google/genai";
-import { getGeminiClient, type LlmMessage } from "@/app/_lib/llm/gemini";
 import {
-  extractGeminiUsageMetadata,
-  recordGeminiUsage,
-} from "@/app/_lib/resources/gemini-usage";
+  collectFunctionCalls,
+  extractText,
+  partitionDependentToolCalls,
+  safeResponseText,
+  summarizeToolOutputs,
+  toContents,
+  withTimeout,
+} from "@/app/_lib/llm/chat-agent-helpers";
+import { getGeminiClient, type LlmMessage } from "@/app/_lib/llm/gemini";
 import {
   buildMcpChatToolRegistry,
   executeMcpChatTool,
 } from "@/app/_lib/mcp/chat-tools";
+import { ensureMcpServersForChat } from "@/app/_lib/mcp/ensure-for-chat";
 import { extractImageUrlsFromText } from "@/app/_lib/mcp/tool-images";
+import {
+  extractGeminiUsageMetadata,
+  recordGeminiUsage,
+} from "@/app/_lib/resources/gemini-usage";
 
 const BASE_SYSTEM_INSTRUCTION = `당신은 사용자의 메모와 생각 정리를 돕는 AI 어시스턴트입니다.
 - 사용자가 쓴 언어로 답하고, 기본은 한국어입니다.
@@ -41,6 +50,7 @@ export type ChatAgentEvent =
       serverName: string;
       isError?: boolean;
     }
+  | { type: "notice"; level: "success" | "error"; message: string }
   | { type: "image"; mimeType: string; data: string }
   | { type: "image_start"; id: string; mimeType: string }
   | { type: "image_chunk"; id: string; data: string }
@@ -52,96 +62,6 @@ const MAX_TOOL_ROUNDS = 5;
 const LLM_TIMEOUT_MS = 45_000;
 const TOOL_TIMEOUT_MS = 60_000;
 
-function toContents(messages: LlmMessage[]): Content[] {
-  return messages.map((message) => {
-    const parts: Part[] = [];
-    const text = message.content.trim();
-    if (text.length > 0) {
-      parts.push({ text: message.content });
-    }
-
-    if (message.role === "user" && message.images) {
-      for (const image of message.images) {
-        parts.push({
-          inlineData: {
-            mimeType: image.mimeType,
-            data: image.data,
-          },
-        });
-      }
-    }
-
-    if (parts.length === 0) {
-      parts.push({ text: "" });
-    }
-
-    return {
-      role: message.role === "assistant" ? "model" : "user",
-      parts,
-    };
-  });
-}
-
-function extractText(parts: Part[] | undefined): string {
-  if (!parts) return "";
-  return parts
-    .map((part) => (typeof part.text === "string" ? part.text : ""))
-    .filter((text) => text.length > 0)
-    .join("");
-}
-
-function mergeAbortSignals(
-  ...signals: Array<AbortSignal | undefined>
-): AbortSignal {
-  const active = signals.filter((signal): signal is AbortSignal =>
-    Boolean(signal)
-  );
-  if (active.length === 0) return new AbortController().signal;
-  if (active.length === 1) return active[0];
-  return AbortSignal.any(active);
-}
-
-async function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  label: string,
-  signal?: AbortSignal
-): Promise<T> {
-  const timeout = AbortSignal.timeout(ms);
-  const combined = mergeAbortSignals(signal, timeout);
-
-  if (combined.aborted) {
-    throw combined.reason instanceof Error
-      ? combined.reason
-      : new Error(`${label} aborted`);
-  }
-
-  let onAbort: (() => void) | undefined;
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      onAbort = () => {
-        reject(
-          combined.reason instanceof Error
-            ? combined.reason
-            : new Error(
-                timeout.aborted
-                  ? `${label} timed out after ${ms}ms`
-                  : `${label} aborted`
-              )
-        );
-      };
-      if (combined.aborted) {
-        onAbort();
-        return;
-      }
-      combined.addEventListener("abort", onAbort, { once: true });
-      promise.then(resolve, reject);
-    });
-  } finally {
-    if (onAbort) combined.removeEventListener("abort", onAbort);
-  }
-}
-
 /**
  * 연결된 MCP 도구가 있으면 Gemini function calling으로 자동 선택·실행한다.
  * 도구 루프는 non-stream으로 안정적으로 돌리고, 최종 텍스트는 청크로 흘린다.
@@ -151,16 +71,28 @@ export async function* streamChat(params: {
   signal: AbortSignal;
 }): AsyncGenerator<ChatAgentEvent> {
   const { ai, model } = getGeminiClient();
+  const contents = toContents(params.messages);
+
+  // 첫 LLM 응답 전에도 스트림이 살아 있음을 알린다 (버퍼링/무한 타이핑 방지).
+  yield { type: "delta", text: "" };
+
+  const ensureNotices = await ensureMcpServersForChat(params.signal);
+  for (const notice of ensureNotices) {
+    yield {
+      type: "notice",
+      level: notice.level,
+      message: notice.message,
+    };
+  }
+
+  if (params.signal.aborted) return;
+
   const registry = buildMcpChatToolRegistry();
   const hasTools = registry.declarations.length > 0;
-  const contents = toContents(params.messages);
 
   const systemInstruction = hasTools
     ? `${BASE_SYSTEM_INSTRUCTION}${TOOL_SYSTEM_ADDENDUM}`
     : BASE_SYSTEM_INSTRUCTION;
-
-  // 첫 LLM 응답 전에도 스트림이 살아 있음을 알린다 (버퍼링/무한 타이핑 방지).
-  yield { type: "delta", text: "" };
 
   if (!hasTools) {
     yield* streamTextOnly({
@@ -391,99 +323,6 @@ async function* streamTextOnly(params: {
     if (text) yield { type: "delta", text };
   }
   recordGeminiUsage(lastUsage ?? undefined);
-}
-
-function summarizeToolOutputs(outputs: string[]): string {
-  if (outputs.length === 0) return "";
-  if (outputs.length === 1) {
-    const only = outputs[0];
-    const sep = only.indexOf(": ");
-    return sep >= 0 ? only.slice(sep + 2) : only;
-  }
-  return outputs.map((line) => `- ${line}`).join("\n");
-}
-
-function collectFunctionCalls(
-  topLevel: FunctionCall[] | undefined,
-  parts: Part[] | undefined
-): FunctionCall[] {
-  const bucket: FunctionCall[] = [];
-  if (topLevel) {
-    for (const call of topLevel) {
-      if (call.name) mergeFunctionCall(bucket, call);
-    }
-  }
-  if (parts) {
-    for (const part of parts) {
-      if (part.functionCall?.name) {
-        mergeFunctionCall(bucket, part.functionCall);
-      }
-    }
-  }
-  return bucket;
-}
-
-function mergeFunctionCall(
-  bucket: FunctionCall[],
-  incoming: FunctionCall
-): void {
-  const key = `${incoming.id ?? ""}:${incoming.name ?? ""}:${JSON.stringify(
-    incoming.args ?? {}
-  )}`;
-  const exists = bucket.some(
-    (item) =>
-      `${item.id ?? ""}:${item.name ?? ""}:${JSON.stringify(item.args ?? {})}` ===
-      key
-  );
-  if (!exists) bucket.push(incoming);
-}
-
-function safeResponseText(response: {
-  text?: string;
-  candidates?: Array<{ content?: Content }>;
-}): string {
-  try {
-    const direct = response.text;
-    if (typeof direct === "string" && direct.length > 0) return direct;
-  } catch {
-    // functionCall 등 non-text part가 있으면 getter가 경고/예외를 낼 수 있다.
-  }
-  return extractText(response.candidates?.[0]?.content?.parts);
-}
-
-/**
- * Gemini가 geocode+get-weather를 한 턴에 동시에 내면, weather는 좌표 없이 실패한다.
- * 위치 조회를 먼저 실행하고 의존 도구는 다음 턴으로 미룬다.
- */
-function partitionDependentToolCalls(calls: FunctionCall[]): {
-  run: FunctionCall[];
-  defer: FunctionCall[];
-} {
-  if (calls.length <= 1) return { run: calls, defer: [] };
-
-  const isGeo = (name: string) =>
-    /geocode|geocod|geo_?code|location|place|좌표/.test(name.toLowerCase());
-  const isWeather = (name: string) =>
-    /weather|forecast|날씨/.test(name.toLowerCase());
-
-  const resolvedNames = calls.map((call) => {
-    const functionName = call.name ?? "";
-    // registry function name 또는 원본 도구명이 섞일 수 있어 둘 다 검사
-    return functionName;
-  });
-
-  const hasGeo = resolvedNames.some(isGeo);
-  const hasWeather = resolvedNames.some(isWeather);
-  if (!hasGeo || !hasWeather) {
-    return { run: calls, defer: [] };
-  }
-
-  const run = calls.filter((call) => isGeo(call.name ?? ""));
-  const defer = calls.filter((call) => !isGeo(call.name ?? ""));
-  if (run.length === 0) {
-    return { run: [calls[0]], defer: calls.slice(1) };
-  }
-  return { run, defer };
 }
 
 function* yieldImageEvents(

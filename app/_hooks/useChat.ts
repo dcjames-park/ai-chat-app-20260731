@@ -10,6 +10,7 @@ import {
 } from "react";
 import type {
   ChatMessage,
+  ChatNotice,
   ChatSession,
   ChatToolCall,
   McpImageContent,
@@ -186,6 +187,7 @@ export function useChat() {
       abortRef.current = controller;
       let accumulated = "";
       let toolCalls: ChatToolCall[] = [];
+      let notices: ChatNotice[] = [];
       const images: NonNullable<ChatMessage["images"]> = [];
       const imageDrafts = new Map<string, { mimeType: string; data: string }>();
 
@@ -193,6 +195,7 @@ export function useChat() {
         updateMessage(sessionId, assistantMessageId, {
           content: accumulated,
           ...(toolCalls.length > 0 ? { toolCalls: [...toolCalls] } : {}),
+          ...(notices.length > 0 ? { notices: [...notices] } : {}),
           ...(images.length > 0 ? { images: [...images] } : {}),
           ...extra,
         });
@@ -244,6 +247,19 @@ export function useChat() {
             continue;
           }
 
+          if (event.type === "notice") {
+            notices = [
+              ...notices,
+              {
+                id: createId("notice"),
+                level: event.level,
+                message: event.message,
+              },
+            ];
+            patchAssistant();
+            continue;
+          }
+
           if (event.type === "image") {
             images.push({ mimeType: event.mimeType, data: event.data });
             patchAssistant();
@@ -288,7 +304,12 @@ export function useChat() {
           return;
         }
 
-        if (accumulated.length > 0 || images.length > 0 || toolCalls.length > 0) {
+        if (
+          accumulated.length > 0 ||
+          images.length > 0 ||
+          toolCalls.length > 0 ||
+          notices.length > 0
+        ) {
           patchAssistant({ status: "complete" });
         } else {
           updateMessage(sessionId, assistantMessageId, {
