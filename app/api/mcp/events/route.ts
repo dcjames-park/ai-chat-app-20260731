@@ -10,6 +10,8 @@ import type { McpConnectionSnapshot } from "@/app/_lib/types";
 
 export const runtime = "nodejs";
 
+const HEARTBEAT_INTERVAL_MS = 15_000;
+
 function encodeSnapshots(snapshots: McpConnectionSnapshot[]): string {
   return `data: ${JSON.stringify({ connections: snapshots })}\n\n`;
 }
@@ -22,26 +24,46 @@ export async function GET(request: Request): Promise<Response> {
 
   const encoder = new TextEncoder();
   let unsubscribe: (() => void) | null = null;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let isClosed = false;
+
+      const cleanup = () => {
+        if (isClosed) return;
+        isClosed = true;
+        if (heartbeat) {
+          clearInterval(heartbeat);
+          heartbeat = null;
+        }
+        unsubscribe?.();
+        unsubscribe = null;
+      };
 
       const send = (snapshots: McpConnectionSnapshot[]) => {
         if (isClosed) return;
         try {
           controller.enqueue(encoder.encode(encodeSnapshots(snapshots)));
         } catch {
-          isClosed = true;
+          cleanup();
         }
       };
 
       send(listMcpConnections());
       unsubscribe = subscribeMcpConnections(send);
 
+      heartbeat = setInterval(() => {
+        if (isClosed) return;
+        try {
+          controller.enqueue(encoder.encode(": ping\n\n"));
+        } catch {
+          cleanup();
+        }
+      }, HEARTBEAT_INTERVAL_MS);
+
       const onAbort = () => {
-        isClosed = true;
-        unsubscribe?.();
+        cleanup();
         try {
           controller.close();
         } catch {
@@ -51,7 +73,12 @@ export async function GET(request: Request): Promise<Response> {
       request.signal.addEventListener("abort", onAbort);
     },
     cancel() {
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
       unsubscribe?.();
+      unsubscribe = null;
     },
   });
 

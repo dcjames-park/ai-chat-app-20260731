@@ -20,11 +20,18 @@ import type {
 } from "@/app/_lib/types";
 
 const IMAGE_MIME_PREFIX = "image/";
-const MAX_RECONNECT_ATTEMPTS = 3;
+const MAX_RECONNECT_ATTEMPTS = 8;
 const RECONNECT_DELAY_MS = 1000;
+const RECONNECT_DELAY_MAX_MS = 30_000;
 const RECONNECT_SUCCESS_MESSAGE = "연결됐습니다.";
 const RECONNECT_FAILURE_MESSAGE =
-  "최대 3회 재연결을 시도했지만 연결되지 않았습니다.";
+  "최대 재연결 횟수를 초과했습니다. 다시 연결해 주세요.";
+const STREAMABLE_HTTP_RECONNECTION = {
+  initialReconnectionDelay: 1000,
+  maxReconnectionDelay: 30_000,
+  reconnectionDelayGrowFactor: 1.5,
+  maxRetries: 10,
+} as const;
 
 interface McpSession {
   client: Client | null;
@@ -187,6 +194,7 @@ export async function disconnectMcpServer(id: string): Promise<boolean> {
   sessions.delete(id);
 
   if (session.client) {
+    detachClientHandlers(session.client);
     try {
       await session.client.close();
     } catch {
@@ -201,16 +209,26 @@ export async function disconnectMcpServer(id: string): Promise<boolean> {
 async function closeExistingClient(id: string): Promise<void> {
   const sessions = getSessions();
   const session = sessions.get(id);
-  if (!session) return;
+  if (!session?.client) return;
 
-  sessions.delete(id);
-  if (session.client) {
-    try {
-      await session.client.close();
-    } catch {
-      // 재연결 전 정리이므로 실패해도 무시한다.
-    }
+  const client = session.client;
+  detachClientHandlers(client);
+  sessions.set(id, {
+    client: null,
+    snapshot: session.snapshot,
+    server: session.server,
+  });
+
+  try {
+    await client.close();
+  } catch {
+    // 재연결 전 정리이므로 실패해도 무시한다.
   }
+}
+
+function detachClientHandlers(client: Client): void {
+  client.onclose = undefined;
+  client.onerror = undefined;
 }
 
 function cancelAutoReconnect(id: string): void {
@@ -219,19 +237,31 @@ function cancelAutoReconnect(id: string): void {
   getReconnectInFlight().delete(id);
 }
 
-function handleUnexpectedClose(id: string): void {
-  const session = getSessions().get(id);
-  if (!session || session.snapshot.status !== "connected") return;
-
-  const snapshot = setSnapshot(id, {
-    name: session.snapshot.name,
-    status: "disconnected",
-    errorMessage: null,
-  });
+function markSessionClientNull(
+  id: string,
+  session: McpSession,
+  patch: Partial<McpConnectionSnapshot> & Pick<McpConnectionSnapshot, "name">
+): void {
+  const snapshot = setSnapshot(id, patch, session.server);
   getSessions().set(id, {
     client: null,
     snapshot,
     server: session.server,
+  });
+}
+
+function handleUnexpectedClose(id: string): void {
+  const session = getSessions().get(id);
+  if (!session || session.snapshot.status !== "connected") return;
+
+  if (session.client) {
+    detachClientHandlers(session.client);
+  }
+
+  markSessionClientNull(id, session, {
+    name: session.snapshot.name,
+    status: "disconnected",
+    errorMessage: null,
   });
   emit();
 
@@ -240,25 +270,47 @@ function handleUnexpectedClose(id: string): void {
   }
 }
 
+/**
+ * SDK onerror는 알림용이다. Streamable HTTP는 SSE 일시 끊김에도 onerror를 쏘며
+ * 내부에서 재연결한다. 이를 fatal로 취급하면 세션이 주기적으로 파괴된다.
+ * SSE 재시도 소진·인증 실패만 앱 레벨 재연결로 승격한다.
+ */
 function handleUnexpectedError(id: string, error: Error): void {
   const session = getSessions().get(id);
   if (!session || session.snapshot.status !== "connected") return;
 
-  const snapshot = setSnapshot(id, {
+  if (!isFatalTransportError(error)) {
+    return;
+  }
+
+  markSessionClientNull(id, session, {
     name: session.snapshot.name,
     status: "error",
     errorMessage: toErrorMessage(error),
   });
-  getSessions().set(id, {
-    client: null,
-    snapshot,
-    server: session.server,
-  });
   emit();
+
+  if (session.client) {
+    detachClientHandlers(session.client);
+    void session.client.close().catch(() => {
+      // 이미 죽은 연결일 수 있다.
+    });
+  }
 
   if (session.server) {
     void startAutoReconnect(id, session.server, session.snapshot.name);
   }
+}
+
+function isFatalTransportError(error: Error): boolean {
+  const message = error.message.toLowerCase();
+  return (
+    message.includes("maximum reconnection attempts") ||
+    message.includes("unauthorized") ||
+    message.includes("forbidden") ||
+    message.includes("401") ||
+    message.includes("403")
+  );
 }
 
 async function startAutoReconnect(
@@ -298,12 +350,13 @@ async function startAutoReconnect(
       }
       emit();
 
-      await delay(RECONNECT_DELAY_MS);
+      await delay(reconnectDelayMs(attempt));
       if (isCancelled()) return;
 
       try {
         const { client, capabilities } = await establishConnection(server);
         if (isCancelled()) {
+          detachClientHandlers(client);
           try {
             await client.close();
           } catch {
@@ -364,6 +417,7 @@ async function establishConnection(server: McpServer): Promise<{
   try {
     await client.connect(transport);
   } catch (error) {
+    detachClientHandlers(client);
     try {
       await client.close();
     } catch {
@@ -669,6 +723,7 @@ function createTransport(server: McpServer): Transport {
       requestInit: {
         headers: toHeaderRecord(server.http?.headers ?? []),
       },
+      reconnectionOptions: { ...STREAMABLE_HTTP_RECONNECTION },
     });
   }
 
@@ -714,6 +769,11 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function reconnectDelayMs(attempt: number): number {
+  const exponential = RECONNECT_DELAY_MS * 2 ** (attempt - 1);
+  return Math.min(exponential, RECONNECT_DELAY_MAX_MS);
 }
 
 function toErrorMessage(error: unknown): string {
