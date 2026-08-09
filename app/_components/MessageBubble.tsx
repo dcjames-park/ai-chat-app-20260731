@@ -178,7 +178,11 @@ function CopyButton({
 function AssistantMessageBody({ message }: { message: ChatMessage }) {
   const isStreaming = message.status === "streaming";
   const revealed = useRevealedText(message.content, isStreaming);
-  const { tools } = splitAssistantContent(message.content);
+  const legacy = splitAssistantContent(message.content);
+  const tools = message.toolCalls?.length
+    ? message.toolCalls
+    : legacy.tools;
+  // 타자기 효과 중 옛 "실행 중…" 마커 조각이 본문에 잠깐 보이지 않게 제거
   const displayBody = splitAssistantContent(revealed).body;
   const isCatchingUp = revealed.length < message.content.length;
   const showCursor = isStreaming || isCatchingUp;

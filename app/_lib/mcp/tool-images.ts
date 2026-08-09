@@ -95,12 +95,21 @@ export function extractToolResultImages(result: unknown): McpImageContent[] {
   return images;
 }
 
-/** base64가 없을 때 URL을 서버에서 받아 채팅 이미지로 만든다. */
+/**
+ * base64가 없을 때 URL을 서버에서 받아 채팅 이미지로 만든다.
+ * 날씨/지오코딩 JSON의 icon URL 등 오탐 fetch → 타임아웃을 막기 위해
+ * 실제 이미지 도구 결과에만 URL fetch를 한다.
+ */
 export async function extractAndResolveToolImages(
-  result: unknown
+  result: unknown,
+  options?: { toolName?: string }
 ): Promise<McpImageContent[]> {
   const embedded = extractToolResultImages(result);
   if (embedded.length > 0) return embedded;
+
+  if (!shouldResolveImageUrls(result, options?.toolName)) {
+    return [];
+  }
 
   const urls = extractToolResultImageUrls(result).slice(0, MAX_FETCH_IMAGES);
   if (urls.length === 0) return [];
@@ -111,6 +120,26 @@ export async function extractAndResolveToolImages(
     if (image) resolved.push(image);
   }
   return resolved;
+}
+
+function shouldResolveImageUrls(result: unknown, toolName?: string): boolean {
+  const name = (toolName ?? "").toLowerCase();
+  // 날씨/지오코딩 JSON의 icon·지도 URL을 이미지 생성물로 오인하지 않는다.
+  if (
+    /weather|forecast|geocode|geocod|\blat\b|\blon\b|latitude|longitude|location|places?/.test(
+      name
+    )
+  ) {
+    return false;
+  }
+  if (
+    /image|img|picture|draw|dall|flux|imagen|txt2img|text.?to.?image/.test(name)
+  ) {
+    return true;
+  }
+
+  const types = summarizeToolContentTypes(result);
+  return types.split(",").some((type) => type.trim() === "image");
 }
 
 export function extractImageUrlsFromText(text: string): string[] {

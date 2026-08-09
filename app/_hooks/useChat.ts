@@ -11,10 +11,12 @@ import {
 import type {
   ChatMessage,
   ChatSession,
+  ChatToolCall,
   McpImageContent,
   MessageRole,
   MessageStatus,
 } from "@/app/_lib/types";
+import { plainAssistantText } from "@/app/_lib/chat-message-parts";
 import { loadSessions, saveSessions } from "@/app/_lib/chat-storage";
 import { readSseEvents } from "@/app/_lib/sse";
 
@@ -84,7 +86,24 @@ async function readErrorMessage(response: Response): Promise<string> {
 
 /** data URL 이미지는 히스토리 한도를 쉽게 넘기므로 모델에는 요약만 보낸다. */
 function sanitizeHistoryContent(content: string): string {
-  return content.replace(/!\[[^\]]*\]\(data:[^)]+\)/g, "![이미지](omitted)");
+  return plainAssistantText(content).replace(
+    /!\[[^\]]*\]\(data:[^)]+\)/g,
+    "![이미지](omitted)"
+  );
+}
+
+function upsertToolCall(
+  calls: ChatToolCall[],
+  label: string,
+  status: ChatToolCall["status"]
+): ChatToolCall[] {
+  const index = calls.findIndex((call) => call.label === label);
+  if (index < 0) {
+    return [...calls, { id: createId("tool"), label, status }];
+  }
+  return calls.map((call, callIndex) =>
+    callIndex === index ? { ...call, status } : call
+  );
 }
 
 export function useChat() {
@@ -166,8 +185,18 @@ export function useChat() {
       const controller = new AbortController();
       abortRef.current = controller;
       let accumulated = "";
+      let toolCalls: ChatToolCall[] = [];
       const images: NonNullable<ChatMessage["images"]> = [];
       const imageDrafts = new Map<string, { mimeType: string; data: string }>();
+
+      function patchAssistant(extra?: Partial<ChatMessage>) {
+        updateMessage(sessionId, assistantMessageId, {
+          content: accumulated,
+          ...(toolCalls.length > 0 ? { toolCalls: [...toolCalls] } : {}),
+          ...(images.length > 0 ? { images: [...images] } : {}),
+          ...extra,
+        });
+      }
 
       try {
         const response = await fetch("/api/chat/stream", {
@@ -196,10 +225,7 @@ export function useChat() {
         for await (const event of readSseEvents(response.body)) {
           if (event.type === "delta") {
             accumulated += event.text;
-            updateMessage(sessionId, assistantMessageId, {
-              content: accumulated,
-              ...(images.length > 0 ? { images: [...images] } : {}),
-            });
+            patchAssistant();
             continue;
           }
 
@@ -207,26 +233,20 @@ export function useChat() {
             const label = event.serverName
               ? `${event.serverName}.${event.name}`
               : event.name;
-            if (event.phase === "start") {
-              accumulated += `\n\n_⚙️ \`${label}\` 실행 중…_\n\n`;
-            } else {
-              accumulated += event.isError
-                ? `_⚠️ \`${label}\` 실행에 실패했어요._\n\n`
-                : `_✓ \`${label}\` 완료_\n\n`;
-            }
-            updateMessage(sessionId, assistantMessageId, {
-              content: accumulated,
-              ...(images.length > 0 ? { images: [...images] } : {}),
-            });
+            const status =
+              event.phase === "start"
+                ? "running"
+                : event.isError
+                  ? "error"
+                  : "done";
+            toolCalls = upsertToolCall(toolCalls, label, status);
+            patchAssistant();
             continue;
           }
 
           if (event.type === "image") {
             images.push({ mimeType: event.mimeType, data: event.data });
-            updateMessage(sessionId, assistantMessageId, {
-              content: accumulated,
-              images: [...images],
-            });
+            patchAssistant();
             continue;
           }
 
@@ -251,46 +271,36 @@ export function useChat() {
                 mimeType: draft.mimeType,
                 data: draft.data,
               });
-              updateMessage(sessionId, assistantMessageId, {
-                content: accumulated,
-                images: [...images],
-              });
+              patchAssistant();
             }
             continue;
           }
 
           if (event.type === "error") {
-            updateMessage(sessionId, assistantMessageId, {
+            patchAssistant({
               status: "error",
               content: event.message,
             });
             return;
           }
 
-          updateMessage(sessionId, assistantMessageId, {
-            status: "complete",
-            content: accumulated,
-            ...(images.length > 0 ? { images: [...images] } : {}),
-          });
+          patchAssistant({ status: "complete" });
           return;
         }
 
-        updateMessage(
-          sessionId,
-          assistantMessageId,
-          accumulated.length > 0 || images.length > 0
-            ? {
-                status: "complete",
-                ...(images.length > 0 ? { images: [...images] } : {}),
-              }
-            : { status: "error", content: NETWORK_ERROR_MESSAGE }
-        );
+        if (accumulated.length > 0 || images.length > 0 || toolCalls.length > 0) {
+          patchAssistant({ status: "complete" });
+        } else {
+          updateMessage(sessionId, assistantMessageId, {
+            status: "error",
+            content: NETWORK_ERROR_MESSAGE,
+          });
+        }
       } catch {
         if (controller.signal.aborted) {
-          updateMessage(sessionId, assistantMessageId, {
+          patchAssistant({
             status: "complete",
             content: accumulated.length > 0 ? accumulated : STOPPED_MESSAGE,
-            ...(images.length > 0 ? { images: [...images] } : {}),
           });
         } else {
           updateMessage(sessionId, assistantMessageId, {

@@ -29,7 +29,8 @@ const TOOL_SYSTEM_ADDENDUM = `
 - 도구 결과를 바탕으로 사용자에게 친절히 설명합니다. 원시 JSON을 그대로 붙여넣지 마세요.
 - 이미지 생성 도구를 쓸 때는 프롬프트를 영어로 넣어도 됩니다.
 - 이미지 생성 도구 결과에 displayedInChat=true 이고 imageCount>0 일 때만 "이미지가 표시된다"고 짧게 설명하세요. displayedInChat=false 이면 이미지가 없다고 보고, 미드저니/DALL-E/외부 프롬프트 안내를 하지 마세요.
-- 계산·조회처럼 간단한 요청에는 이미지 생성 등 무관한 도구를 호출하지 마세요.`;
+- 계산·조회처럼 간단한 요청에는 이미지 생성 등 무관한 도구를 호출하지 마세요.
+- 위치→날씨처럼 앞 도구 결과가 필요한 경우, geocode/위치 조회를 먼저 호출하고 그 결과(좌표 등)로 get-weather를 다음 턴에 호출하세요. 한 번에 두 도구를 동시에 호출하지 마세요.`;
 
 export type ChatAgentEvent =
   | { type: "delta"; text: string }
@@ -246,7 +247,24 @@ export async function* streamChat(params: {
     }
 
     const responseParts: Part[] = [];
-    for (const call of functionCalls) {
+    const { run, defer } = partitionDependentToolCalls(functionCalls);
+
+    for (const call of defer) {
+      const name = call.name ?? "unknown";
+      responseParts.push({
+        functionResponse: {
+          ...(call.id ? { id: call.id } : {}),
+          name,
+          response: {
+            deferred: true,
+            message:
+              "이 도구는 앞선 도구 결과가 필요합니다. 이전 도구 출력(좌표 등)을 확인한 뒤 다음 턴에서 올바른 인자로 다시 호출하세요.",
+          },
+        },
+      });
+    }
+
+    for (const call of run) {
       const name = call.name ?? "unknown";
       const args =
         call.args && typeof call.args === "object"
@@ -431,6 +449,41 @@ function safeResponseText(response: {
     // functionCall 등 non-text part가 있으면 getter가 경고/예외를 낼 수 있다.
   }
   return extractText(response.candidates?.[0]?.content?.parts);
+}
+
+/**
+ * Gemini가 geocode+get-weather를 한 턴에 동시에 내면, weather는 좌표 없이 실패한다.
+ * 위치 조회를 먼저 실행하고 의존 도구는 다음 턴으로 미룬다.
+ */
+function partitionDependentToolCalls(calls: FunctionCall[]): {
+  run: FunctionCall[];
+  defer: FunctionCall[];
+} {
+  if (calls.length <= 1) return { run: calls, defer: [] };
+
+  const isGeo = (name: string) =>
+    /geocode|geocod|geo_?code|location|place|좌표/.test(name.toLowerCase());
+  const isWeather = (name: string) =>
+    /weather|forecast|날씨/.test(name.toLowerCase());
+
+  const resolvedNames = calls.map((call) => {
+    const functionName = call.name ?? "";
+    // registry function name 또는 원본 도구명이 섞일 수 있어 둘 다 검사
+    return functionName;
+  });
+
+  const hasGeo = resolvedNames.some(isGeo);
+  const hasWeather = resolvedNames.some(isWeather);
+  if (!hasGeo || !hasWeather) {
+    return { run: calls, defer: [] };
+  }
+
+  const run = calls.filter((call) => isGeo(call.name ?? ""));
+  const defer = calls.filter((call) => !isGeo(call.name ?? ""));
+  if (run.length === 0) {
+    return { run: [calls[0]], defer: calls.slice(1) };
+  }
+  return { run, defer };
 }
 
 function* yieldImageEvents(

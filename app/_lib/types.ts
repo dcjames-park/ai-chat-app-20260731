@@ -2,6 +2,14 @@ export type MessageRole = "user" | "assistant";
 
 export type MessageStatus = "complete" | "streaming" | "error";
 
+export type ChatToolCallStatus = "running" | "done" | "error";
+
+export interface ChatToolCall {
+  id: string;
+  label: string;
+  status: ChatToolCallStatus;
+}
+
 export interface ChatMessage {
   id: string;
   role: MessageRole;
@@ -10,6 +18,8 @@ export interface ChatMessage {
   createdAt: string;
   /** MCP 도구 결과가 만든 이미지. content와 분리해 큰 base64도 렌더링한다. */
   images?: McpImageContent[];
+  /** 스트리밍 중 도구 상태. content에 실행 중 문구를 넣지 않는다. */
+  toolCalls?: ChatToolCall[];
 }
 
 export interface ChatSession {

@@ -472,20 +472,24 @@ export async function callMcpTool(params: {
   toolName: string;
   arguments: Record<string, unknown>;
 }): Promise<McpToolCallResult> {
-  const client = requireClient(params.serverId);
+  const result = await callToolWithTransientRetry(
+    params.serverId,
+    params.toolName,
+    params.arguments
+  );
 
-  const result = await client.callTool({
-    name: params.toolName,
-    arguments: params.arguments,
+  const images = await extractAndResolveToolImages(result, {
+    toolName: params.toolName,
   });
-
-  const images = await extractAndResolveToolImages(result);
   if (images.length === 0) {
-    console.info("[mcp] tool returned no extractable images", {
-      toolName: params.toolName,
-      contentTypes: summarizeToolContentTypes(result),
-      isError: Boolean(result.isError),
-    });
+    const types = summarizeToolContentTypes(result);
+    if (types.includes("image")) {
+      console.info("[mcp] tool returned no extractable images", {
+        toolName: params.toolName,
+        contentTypes: types,
+        isError: Boolean(result.isError),
+      });
+    }
   }
 
   return {
@@ -493,6 +497,52 @@ export async function callMcpTool(params: {
     text: formatToolResult(result),
     images,
   };
+}
+
+async function callToolWithTransientRetry(
+  serverId: string,
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<{
+  content?: unknown;
+  structuredContent?: unknown;
+  toolResult?: unknown;
+  isError?: boolean;
+}> {
+  try {
+    const client = requireClient(serverId);
+    return await client.callTool({
+      name: toolName,
+      arguments: args,
+    });
+  } catch (error) {
+    if (!isTransientMcpCallError(error)) throw error;
+
+    // Streamable HTTP 일시 끊김 직후 첫 callTool이 실패하는 경우가 있어 한 번 재시도한다.
+    await delay(400);
+    const client = requireClient(serverId);
+    return await client.callTool({
+      name: toolName,
+      arguments: args,
+    });
+  }
+}
+
+function isTransientMcpCallError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const message = error.message.toLowerCase();
+  return (
+    message.includes("mcp connection not found") ||
+    message.includes("not connected") ||
+    message.includes("connection closed") ||
+    message.includes("econnreset") ||
+    message.includes("socket") ||
+    message.includes("fetch failed") ||
+    message.includes("network") ||
+    message.includes("timeout") ||
+    message.includes("503") ||
+    message.includes("502")
+  );
 }
 
 export async function getMcpPrompt(params: {

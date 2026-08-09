@@ -1,10 +1,8 @@
-export type ChatToolCallStatus = "running" | "done" | "error";
+import type { ChatToolCall, ChatToolCallStatus } from "@/app/_lib/types";
 
-export interface ParsedToolCall {
-  id: string;
-  label: string;
-  status: ChatToolCallStatus;
-}
+export type { ChatToolCallStatus };
+
+export type ParsedToolCall = ChatToolCall;
 
 const TOOL_LINE_PATTERN =
   /^[ \t]*_(?:⚙️|✓|⚠️)[ \t]+`([^`]+)`[ \t]+(실행 중…|완료|실행에 실패했어요\.)_[ \t]*$/gm;
@@ -45,6 +43,8 @@ export function splitAssistantContent(content: string): {
 
   const body = content
     .replace(TOOL_LINE_PATTERN, "")
+    // 스트리밍 타자기 효과로 마커가 덜 들어온 줄도 본문에 보이지 않게 한다.
+    .replace(/^[ \t]*_?(?:⚙️|✓|⚠️)[^\n]*$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
