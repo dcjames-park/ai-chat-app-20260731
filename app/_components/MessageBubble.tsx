@@ -281,16 +281,14 @@ function StreamNotices({ notices }: { notices: ChatNotice[] }) {
 function TypingIndicator() {
   return (
     <div
-      className="flex h-6 items-center gap-1.5"
+      className="flex h-8 items-center gap-1.5"
       role="status"
       aria-label="응답 생성 중"
     >
       {[0, 1, 2].map((dot) => (
         <span
           key={dot}
-          className={cn(
-            "h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/50"
-          )}
+          className="typing-dot h-1.5 w-1.5 rounded-full bg-muted-foreground/50"
           style={{ animationDelay: `${dot * 120}ms` }}
         />
       ))}
