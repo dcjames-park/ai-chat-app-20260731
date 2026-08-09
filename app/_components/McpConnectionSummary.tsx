@@ -38,18 +38,24 @@ export function McpConnectionCard({
 }: McpConnectionCardProps) {
   const isConnected = connection.status === "connected";
   const isConnecting = connection.status === "connecting";
+  const isBroken =
+    connection.status === "disconnected" || connection.status === "error";
   const showConnect = Boolean(onConnect);
+  const reason = oneLineReason(connection);
 
   return (
     <section
       className={cn(
-        "rounded-xl border border-sky-200/80 bg-white/95 shadow-sm",
+        "rounded-xl border bg-white/95 shadow-sm dark:bg-card",
+        isBroken
+          ? "border-amber-300 ring-1 ring-amber-200/80 dark:border-amber-500/50 dark:ring-amber-500/20"
+          : "border-sky-200/80 dark:border-border",
         compact ? "px-2.5 py-2.5" : "px-3 py-3"
       )}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-semibold text-sky-950">
+          <h3 className="truncate text-sm font-semibold text-sky-950 dark:text-foreground">
             {connection.name}
           </h3>
           <StatusLabel
@@ -63,30 +69,36 @@ export function McpConnectionCard({
             size="sm"
             disabled={isConnecting}
             onClick={onConnect}
-            className="h-7 shrink-0 rounded-lg bg-sky-700 px-2.5 text-xs text-white hover:bg-sky-800"
+            className={cn(
+              "h-8 shrink-0 rounded-lg px-3 text-xs font-semibold text-white",
+              isBroken
+                ? "bg-amber-600 hover:bg-amber-700"
+                : "bg-sky-700 hover:bg-sky-800"
+            )}
           >
             {isConnecting ? (
               <LoaderCircle className="size-3.5 animate-spin" />
             ) : (
               <Plug className="size-3.5" />
             )}
-            연결
+            {isConnecting ? "연결 중" : "다시 연결"}
           </Button>
         ) : null}
       </div>
 
-      {connection.errorMessage ? (
+      {reason ? (
         <p
           className={cn(
-            "mt-2 rounded-lg px-2.5 py-1.5 text-xs",
-            connection.status === "error"
-              ? "bg-destructive/10 text-destructive"
+            "mt-2 line-clamp-1 rounded-lg px-2.5 py-1.5 text-xs",
+            connection.status === "error" || connection.status === "disconnected"
+              ? "bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
               : connection.status === "connected"
-                ? "bg-emerald-50 text-emerald-800"
-                : "bg-sky-50 text-sky-800"
+                ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200"
+                : "bg-sky-50 text-sky-800 dark:bg-sky-500/10 dark:text-sky-200"
           )}
+          title={reason}
         >
-          {connection.errorMessage}
+          {reason}
         </p>
       ) : null}
 
@@ -211,11 +223,11 @@ function StatusLabel({
   errorMessage,
 }: {
   status: McpListedConnection["status"];
-  errorMessage?: string;
+  errorMessage?: string | null;
 }) {
   if (status === "connected") {
     return (
-      <p className="mt-0.5 flex items-center gap-1 text-xs text-emerald-700">
+      <p className="mt-0.5 flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
         <span className="size-1.5 rounded-full bg-emerald-600" aria-hidden />
         연결됨
       </p>
@@ -223,14 +235,34 @@ function StatusLabel({
   }
   if (status === "connecting") {
     return (
-      <p className="mt-0.5 flex items-center gap-1 text-xs text-sky-700">
+      <p className="mt-0.5 flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300">
         <Plug className="size-3" />
         {errorMessage?.includes("재연결") ? "재연결 중" : "처리 중"}
       </p>
     );
   }
   if (status === "error") {
-    return <p className="mt-0.5 text-xs text-destructive">연결 안 됨</p>;
+    return (
+      <p className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+        연결 끊김
+      </p>
+    );
   }
-  return <p className="mt-0.5 text-xs text-sky-700/70">미연결</p>;
+  return (
+    <p className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+      미연결
+    </p>
+  );
+}
+
+function oneLineReason(connection: McpListedConnection): string | null {
+  const message = connection.errorMessage?.trim();
+  if (message) return message;
+  if (connection.status === "disconnected") {
+    return "연결이 끊어졌어요. 다시 연결해 주세요.";
+  }
+  if (connection.status === "error") {
+    return "연결에 실패했어요. 다시 연결해 주세요.";
+  }
+  return null;
 }

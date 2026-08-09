@@ -7,12 +7,19 @@ import type { ChatMessage } from "@/app/_lib/types";
 
 interface MessageListProps {
   messages: ChatMessage[];
+  isStreaming: boolean;
   onRetry: (message: ChatMessage) => void;
+  onContinue: () => void;
 }
 
 const STICK_THRESHOLD_PX = 96;
 
-export function MessageList({ messages, onRetry }: MessageListProps) {
+export function MessageList({
+  messages,
+  isStreaming,
+  onRetry,
+  onContinue,
+}: MessageListProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -89,15 +96,27 @@ export function MessageList({ messages, onRetry }: MessageListProps) {
           className="mx-auto flex w-full flex-col gap-6 px-3 pt-6 pb-8 sm:px-4"
           style={{ maxWidth: "var(--chat-max)" }}
         >
-          {messages.map((message) => (
-            <MessageBubble
-              key={message.id}
-              message={message}
-              onRetry={
-                message.status === "error" ? () => onRetry(message) : undefined
-              }
-            />
-          ))}
+          {messages.map((message, index) => {
+            const isLast = index === messages.length - 1;
+            const canAct =
+              isLast &&
+              !isStreaming &&
+              message.role === "assistant" &&
+              (message.status === "error" || message.status === "complete");
+
+            return (
+              <MessageBubble
+                key={message.id}
+                message={message}
+                onRetry={canAct ? () => onRetry(message) : undefined}
+                onContinue={
+                  canAct && message.status === "complete"
+                    ? onContinue
+                    : undefined
+                }
+              />
+            );
+          })}
           <div className="h-6 shrink-0" aria-hidden />
         </div>
       </ScrollArea>

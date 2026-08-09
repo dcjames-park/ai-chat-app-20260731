@@ -14,6 +14,9 @@ export type ChatStreamEvent =
       isError?: boolean;
     }
   | { type: "image"; mimeType: string; data: string }
+  | { type: "image_start"; id: string; mimeType: string }
+  | { type: "image_chunk"; id: string; data: string }
+  | { type: "image_end"; id: string }
   | { type: "error"; code: ChatErrorCode; message: string }
   | { type: "done" };
 
@@ -104,6 +107,42 @@ function toChatStreamEvent(value: unknown): ChatStreamEvent | null {
       type: "image",
       mimeType: candidate.mimeType,
       data: candidate.data,
+    };
+  }
+  if (
+    candidate.type === "image_start" &&
+    typeof candidate.id === "string" &&
+    typeof candidate.mimeType === "string" &&
+    candidate.id.length > 0 &&
+    candidate.mimeType.length > 0
+  ) {
+    return {
+      type: "image_start",
+      id: candidate.id,
+      mimeType: candidate.mimeType,
+    };
+  }
+  if (
+    candidate.type === "image_chunk" &&
+    typeof candidate.id === "string" &&
+    typeof candidate.data === "string" &&
+    candidate.id.length > 0 &&
+    candidate.data.length > 0
+  ) {
+    return {
+      type: "image_chunk",
+      id: candidate.id,
+      data: candidate.data,
+    };
+  }
+  if (
+    candidate.type === "image_end" &&
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0
+  ) {
+    return {
+      type: "image_end",
+      id: candidate.id,
     };
   }
   if (

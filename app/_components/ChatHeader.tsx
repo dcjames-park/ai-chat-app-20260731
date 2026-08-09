@@ -2,23 +2,27 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogOut, Menu, SquarePen } from "lucide-react";
+import { LogOut, Menu, Plug, SquarePen, Waypoints } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ArchitectureDialog } from "@/app/_components/ArchitectureDialog";
 import { getSupabaseBrowserClient } from "@/app/_lib/supabase/client";
 
 interface ChatHeaderProps {
   title: string;
   onOpenSidebar: () => void;
+  onOpenMcpStatus: () => void;
   onNewChat: () => void;
 }
 
 export function ChatHeader({
   title,
   onOpenSidebar,
+  onOpenMcpStatus,
   onNewChat,
 }: ChatHeaderProps) {
   const router = useRouter();
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [architectureOpen, setArchitectureOpen] = useState(false);
 
   async function handleSignOut() {
     if (isSigningOut) return;
@@ -40,7 +44,7 @@ export function ChatHeader({
         size="icon"
         className="md:hidden"
         onClick={onOpenSidebar}
-        aria-label="채팅 목록 열기"
+        aria-label="채팅 목록과 메뉴 열기"
       >
         <Menu className="h-5 w-5" />
       </Button>
@@ -49,6 +53,26 @@ export function ChatHeader({
           {title}
         </h1>
       </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="text-muted-foreground hover:text-foreground md:hidden"
+        aria-label="Architecture"
+        onClick={() => setArchitectureOpen(true)}
+      >
+        <Waypoints className="h-4 w-4" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="text-muted-foreground hover:text-foreground md:hidden"
+        aria-label="MCP 연결 상태 보기"
+        onClick={onOpenMcpStatus}
+      >
+        <Plug className="h-4 w-4" />
+      </Button>
       <Button
         variant="ghost"
         size="icon"
@@ -69,6 +93,10 @@ export function ChatHeader({
       >
         <LogOut className="h-4 w-4" />
       </Button>
+      <ArchitectureDialog
+        open={architectureOpen}
+        onOpenChange={setArchitectureOpen}
+      />
     </header>
   );
 }

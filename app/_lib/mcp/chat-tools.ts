@@ -104,9 +104,28 @@ export async function executeMcpChatTool(
   });
 
   const text = truncate(result.text, MAX_RESULT_CHARS);
+  const imageCount = result.images.length;
   const response: Record<string, unknown> = result.isError
     ? { error: text || "Tool failed" }
-    : { output: text || "(empty)" };
+    : {
+        output:
+          text ||
+          (imageCount > 0
+            ? "이미지가 생성되어 채팅 화면에 표시되었습니다."
+            : "(empty)"),
+      };
+
+  if (imageCount > 0) {
+    response.imageCount = imageCount;
+    response.displayedInChat = true;
+    response.uiNote =
+      "이미지는 채팅 UI에 이미 표시됩니다. 외부 AI에 프롬프트를 넣으라고 안내하지 말고, 생성된 이미지를 짧게 설명하세요.";
+  } else if (!result.isError) {
+    response.imageCount = 0;
+    response.displayedInChat = false;
+    response.uiNote =
+      "표시 가능한 이미지가 도구 결과에 없습니다. 이미지가 보인다고 말하지 말고, 외부 이미지 AI에 프롬프트를 넣으라고 안내하지 마세요. 도구 출력만 짧게 요약하세요.";
+  }
 
   if (localized.translatedKeys.length > 0) {
     response.translatedKeys = localized.translatedKeys;

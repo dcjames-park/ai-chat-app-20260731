@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,16 +8,21 @@ import { ChatHeader } from "@/app/_components/ChatHeader";
 import { EmptyState } from "@/app/_components/EmptyState";
 import { MessageList } from "@/app/_components/MessageList";
 import { MessageInput } from "@/app/_components/MessageInput";
-import type { ChatSession } from "@/app/_lib/types";
+import type { ChatPromptTarget } from "@/app/_lib/chat-prompt-target";
+import type { ChatSession, McpImageContent } from "@/app/_lib/types";
+import type { McpListedConnection } from "@/app/_hooks/useMcpConnections";
 
 interface ChatWindowProps {
   session: ChatSession | null;
   isLoading: boolean;
   isStreaming: boolean;
-  onSend: (content: string) => void;
+  mcpConnections: McpListedConnection[];
+  onSend: (content: string, images?: McpImageContent[]) => void;
   onStop: () => void;
   onRetry: (messageId: string) => void;
+  onContinue: () => void;
   onOpenSidebar: () => void;
+  onOpenMcpStatus: () => void;
   onNewChat: () => void;
 }
 
@@ -25,17 +30,25 @@ export function ChatWindow({
   session,
   isLoading,
   isStreaming,
+  mcpConnections,
   onSend,
   onStop,
   onRetry,
+  onContinue,
   onOpenSidebar,
+  onOpenMcpStatus,
   onNewChat,
 }: ChatWindowProps) {
   const [draft, setDraft] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  function handleSubmit(content: string) {
-    onSend(content);
+  const promptHints = useMemo(
+    () => collectPromptHints(mcpConnections),
+    [mcpConnections]
+  );
+
+  function handleSubmit(content: string, images?: McpImageContent[]) {
+    onSend(content, images);
     setDraft("");
   }
 
@@ -50,6 +63,7 @@ export function ChatWindow({
         <ChatHeader
           title="MCP 를 통한 대화하기"
           onOpenSidebar={onOpenSidebar}
+          onOpenMcpStatus={onOpenMcpStatus}
           onNewChat={onNewChat}
         />
         <div
@@ -78,6 +92,7 @@ export function ChatWindow({
         <ChatHeader
           title="MCP 를 통한 대화하기"
           onOpenSidebar={onOpenSidebar}
+          onOpenMcpStatus={onOpenMcpStatus}
           onNewChat={onNewChat}
         />
         <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 text-center">
@@ -105,6 +120,7 @@ export function ChatWindow({
       <ChatHeader
         title={session.title}
         onOpenSidebar={onOpenSidebar}
+        onOpenMcpStatus={onOpenMcpStatus}
         onNewChat={onNewChat}
       />
       <div key={session.id} className="chat-pane-enter min-h-0 flex-1">
@@ -113,7 +129,9 @@ export function ChatWindow({
         ) : (
           <MessageList
             messages={session.messages}
+            isStreaming={isStreaming}
             onRetry={(message) => onRetry(message.id)}
+            onContinue={onContinue}
           />
         )}
       </div>
@@ -124,7 +142,27 @@ export function ChatWindow({
         onSubmit={handleSubmit}
         isStreaming={isStreaming}
         onStop={onStop}
+        promptHints={promptHints}
       />
     </div>
+  );
+}
+
+function collectPromptHints(
+  connections: McpListedConnection[]
+): ChatPromptTarget[] {
+  const items: ChatPromptTarget[] = [];
+  for (const connection of connections) {
+    if (connection.status !== "connected") continue;
+    for (const prompt of connection.prompts) {
+      items.push({
+        serverId: connection.id,
+        serverName: connection.name,
+        prompt,
+      });
+    }
+  }
+  return items.sort((a, b) =>
+    a.prompt.name.localeCompare(b.prompt.name, "ko")
   );
 }

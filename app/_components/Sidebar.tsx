@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SidebarBottomPanel } from "@/app/_components/SidebarBottomPanel";
+import type { SidebarPanelId } from "@/app/_components/SidebarBottomPanel";
 import { SidebarChatItem } from "@/app/_components/SidebarChatItem";
-import { SidebarMcpTools } from "@/app/_components/SidebarMcpTools";
-import { SidebarUserMenu } from "@/app/_components/SidebarUserMenu";
 import { toEmailGreeting } from "@/app/_lib/auth/display-name";
 import type { AuthUserSummary } from "@/app/_lib/auth/types";
 import type { ChatSession } from "@/app/_lib/types";
@@ -27,6 +27,8 @@ interface SidebarProps {
   onCreate: () => void;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
+  bottomPanelKey?: number;
+  initialOpenPanel?: SidebarPanelId | null;
 }
 
 export function Sidebar({
@@ -41,10 +43,20 @@ export function Sidebar({
   onCreate,
   onRename,
   onDelete,
+  bottomPanelKey = 0,
+  initialOpenPanel = null,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
+  const [panelExpanded, setPanelExpanded] = useState(
+    () => initialOpenPanel != null
+  );
+  const [seenBottomPanelKey, setSeenBottomPanelKey] = useState(bottomPanelKey);
+  if (bottomPanelKey !== seenBottomPanelKey) {
+    setSeenBottomPanelKey(bottomPanelKey);
+    setPanelExpanded(initialOpenPanel != null);
+  }
   const filtered = sessions.filter((session) =>
-    session.title.toLowerCase().includes(query.trim().toLowerCase())
+    sessionMatchesQuery(session, query)
   );
   const greeting = toEmailGreeting(user.email);
 
@@ -77,66 +89,79 @@ export function Sidebar({
         </Button>
       </div>
 
-      <div className="px-3 pb-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-sky-700/60" />
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="채팅 검색"
-            className="rounded-xl border-none bg-white/75 pl-8 text-sky-950 placeholder:text-sky-700/50"
-          />
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col">
-        <section className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 px-4 pb-1 pt-2">
-            <p className="text-[11px] font-medium tracking-wide text-sky-800/70 uppercase">
-              최근
-            </p>
+      {!panelExpanded ? (
+        <>
+          <div className="px-3 pb-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-sky-700/60" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="제목·메시지 검색"
+                className="rounded-xl border-none bg-white/75 pl-8 text-sky-950 placeholder:text-sky-700/50"
+              />
+            </div>
           </div>
 
-          <ScrollArea className="min-h-0 flex-1 px-2">
-            <div className="flex flex-col gap-0.5 py-1 pb-4">
-              {isLoading ? (
-                <div
-                  className="flex flex-col gap-1.5 px-2 py-1"
-                  role="status"
-                  aria-label="채팅 목록을 불러오는 중"
-                >
-                  <Skeleton className="h-8 w-full rounded-lg" />
-                  <Skeleton className="h-8 w-4/5 rounded-lg" />
-                  <Skeleton className="h-8 w-3/5 rounded-lg" />
-                </div>
-              ) : filtered.length === 0 ? (
-                <p className="px-2 py-6 text-center text-xs text-sky-800/60">
-                  검색 결과가 없어요
-                </p>
-              ) : (
-                filtered.map((session) => (
-                  <SidebarChatItem
-                    key={session.id}
-                    session={session}
-                    active={session.id === activeId}
-                    onSelect={() => onSelect(session.id)}
-                    onRename={(title) => onRename(session.id, title)}
-                    onDelete={() => onDelete(session.id)}
-                  />
-                ))
-              )}
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="shrink-0 px-4 pb-1 pt-2">
+              <p className="text-[11px] font-medium tracking-wide text-sky-800/70 uppercase">
+                최근
+              </p>
             </div>
-          </ScrollArea>
-        </section>
 
-        <SidebarMcpTools
-          connections={mcpConnections}
-          isAdmin={isAdmin}
-          onConnect={onConnectMcp}
-        />
-      </div>
+            <ScrollArea className="min-h-0 flex-1 px-2">
+              <div className="flex flex-col gap-0.5 py-1 pb-4">
+                {isLoading ? (
+                  <div
+                    className="flex flex-col gap-1.5 px-2 py-1"
+                    role="status"
+                    aria-label="채팅 목록을 불러오는 중"
+                  >
+                    <Skeleton className="h-8 w-full rounded-lg" />
+                    <Skeleton className="h-8 w-4/5 rounded-lg" />
+                    <Skeleton className="h-8 w-3/5 rounded-lg" />
+                  </div>
+                ) : filtered.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-xs text-sky-800/60">
+                    검색 결과가 없어요
+                  </p>
+                ) : (
+                  filtered.map((session) => (
+                    <SidebarChatItem
+                      key={session.id}
+                      session={session}
+                      active={session.id === activeId}
+                      onSelect={() => onSelect(session.id)}
+                      onRename={(title) => onRename(session.id, title)}
+                      onDelete={() => onDelete(session.id)}
+                    />
+                  ))
+                )}
+              </div>
+            </ScrollArea>
+          </section>
+        </>
+      ) : null}
 
-      <SidebarUserMenu user={user} />
+      <SidebarBottomPanel
+        key={bottomPanelKey}
+        user={user}
+        isAdmin={isAdmin}
+        mcpConnections={mcpConnections}
+        onConnectMcp={onConnectMcp}
+        initialOpenPanel={initialOpenPanel}
+        onExpandedChange={setPanelExpanded}
+      />
     </div>
+  );
+}
+
+function sessionMatchesQuery(session: ChatSession, rawQuery: string): boolean {
+  const query = rawQuery.trim().toLowerCase();
+  if (query.length === 0) return true;
+  if (session.title.toLowerCase().includes(query)) return true;
+  return session.messages.some((message) =>
+    message.content.toLowerCase().includes(query)
   );
 }

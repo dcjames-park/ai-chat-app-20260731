@@ -1,9 +1,19 @@
 import "server-only";
 import { GoogleGenAI } from "@google/genai";
+import {
+  extractGeminiUsageMetadata,
+  recordGeminiUsage,
+} from "@/app/_lib/resources/gemini-usage";
+
+export interface LlmImagePart {
+  mimeType: string;
+  data: string;
+}
 
 export interface LlmMessage {
   role: "user" | "assistant";
   content: string;
+  images?: LlmImagePart[];
 }
 
 /** 환경변수 누락처럼 배포 설정이 잘못된 경우. 값 자체는 절대 담지 않는다. */
@@ -56,6 +66,8 @@ export async function translateToEnglish(text: string): Promise<string> {
       },
     ],
   });
+
+  recordGeminiUsage(extractGeminiUsageMetadata(response) ?? undefined);
 
   const translated = response.text?.trim();
   return translated && translated.length > 0 ? translated : text;

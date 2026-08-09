@@ -4,7 +4,16 @@ import {
   unauthorizedResponse,
 } from "@/app/_lib/auth/session";
 import { streamChat } from "@/app/_lib/llm/chat-agent";
-import { LlmConfigError, type LlmMessage } from "@/app/_lib/llm/gemini";
+import {
+  ALLOWED_CHAT_IMAGE_TYPES,
+  MAX_CHAT_ATTACHMENTS,
+  MAX_CHAT_ATTACHMENT_BYTES,
+} from "@/app/_lib/chat-attachments";
+import {
+  LlmConfigError,
+  type LlmImagePart,
+  type LlmMessage,
+} from "@/app/_lib/llm/gemini";
 import {
   encodeSseEvent,
   type ChatErrorCode,
@@ -13,6 +22,7 @@ import {
 
 const MAX_HISTORY = 20;
 const MAX_CONTENT_LENGTH = 8000;
+const MAX_IMAGE_BASE64_LENGTH = Math.ceil(MAX_CHAT_ATTACHMENT_BYTES * (4 / 3)) + 8;
 
 const ERROR_MESSAGES: Record<ChatErrorCode, string> = {
   INVALID_REQUEST: "메시지를 다시 확인해 주세요.",
@@ -132,19 +142,58 @@ function toLlmMessage(value: unknown): LlmMessage {
     throw new InvalidRequestError();
   }
 
-  const { role, content } = value as { role?: unknown; content?: unknown };
+  const { role, content, images } = value as {
+    role?: unknown;
+    content?: unknown;
+    images?: unknown;
+  };
   if (role !== "user" && role !== "assistant") {
     throw new InvalidRequestError();
   }
-  if (
-    typeof content !== "string" ||
-    content.trim().length === 0 ||
-    content.length > MAX_CONTENT_LENGTH
-  ) {
+  if (typeof content !== "string" || content.length > MAX_CONTENT_LENGTH) {
     throw new InvalidRequestError();
   }
 
-  return { role, content };
+  const parsedImages = role === "user" ? parseImages(images) : undefined;
+  const hasImages = (parsedImages?.length ?? 0) > 0;
+  if (content.trim().length === 0 && !hasImages) {
+    throw new InvalidRequestError();
+  }
+
+  return {
+    role,
+    content,
+    ...(parsedImages && parsedImages.length > 0
+      ? { images: parsedImages }
+      : {}),
+  };
+}
+
+function parseImages(value: unknown): LlmImagePart[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_CHAT_ATTACHMENTS) {
+    throw new InvalidRequestError();
+  }
+
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new InvalidRequestError();
+    }
+    const { mimeType, data } = item as {
+      mimeType?: unknown;
+      data?: unknown;
+    };
+    if (
+      typeof mimeType !== "string" ||
+      !ALLOWED_CHAT_IMAGE_TYPES.has(mimeType) ||
+      typeof data !== "string" ||
+      data.length === 0 ||
+      data.length > MAX_IMAGE_BASE64_LENGTH
+    ) {
+      throw new InvalidRequestError();
+    }
+    return { mimeType, data };
+  });
 }
 
 function toErrorCode(error: unknown): ChatErrorCode {

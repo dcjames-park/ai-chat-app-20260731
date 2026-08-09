@@ -8,9 +8,14 @@ import {
 } from "@google/genai";
 import { getGeminiClient, type LlmMessage } from "@/app/_lib/llm/gemini";
 import {
+  extractGeminiUsageMetadata,
+  recordGeminiUsage,
+} from "@/app/_lib/resources/gemini-usage";
+import {
   buildMcpChatToolRegistry,
   executeMcpChatTool,
 } from "@/app/_lib/mcp/chat-tools";
+import { extractImageUrlsFromText } from "@/app/_lib/mcp/tool-images";
 
 const BASE_SYSTEM_INSTRUCTION = `당신은 사용자의 메모와 생각 정리를 돕는 AI 어시스턴트입니다.
 - 사용자가 쓴 언어로 답하고, 기본은 한국어입니다.
@@ -23,6 +28,7 @@ const TOOL_SYSTEM_ADDENDUM = `
 - 사용자가 도구 사용을 명시적으로 요청하면 관련 도구를 사용합니다.
 - 도구 결과를 바탕으로 사용자에게 친절히 설명합니다. 원시 JSON을 그대로 붙여넣지 마세요.
 - 이미지 생성 도구를 쓸 때는 프롬프트를 영어로 넣어도 됩니다.
+- 이미지 생성 도구 결과에 displayedInChat=true 이고 imageCount>0 일 때만 "이미지가 표시된다"고 짧게 설명하세요. displayedInChat=false 이면 이미지가 없다고 보고, 미드저니/DALL-E/외부 프롬프트 안내를 하지 마세요.
 - 계산·조회처럼 간단한 요청에는 이미지 생성 등 무관한 도구를 호출하지 마세요.`;
 
 export type ChatAgentEvent =
@@ -34,17 +40,45 @@ export type ChatAgentEvent =
       serverName: string;
       isError?: boolean;
     }
-  | { type: "image"; mimeType: string; data: string };
+  | { type: "image"; mimeType: string; data: string }
+  | { type: "image_start"; id: string; mimeType: string }
+  | { type: "image_chunk"; id: string; data: string }
+  | { type: "image_end"; id: string };
+
+const IMAGE_SSE_CHUNK_CHARS = 12_000;
 
 const MAX_TOOL_ROUNDS = 5;
 const LLM_TIMEOUT_MS = 45_000;
 const TOOL_TIMEOUT_MS = 60_000;
 
 function toContents(messages: LlmMessage[]): Content[] {
-  return messages.map((message) => ({
-    role: message.role === "assistant" ? "model" : "user",
-    parts: [{ text: message.content }],
-  }));
+  return messages.map((message) => {
+    const parts: Part[] = [];
+    const text = message.content.trim();
+    if (text.length > 0) {
+      parts.push({ text: message.content });
+    }
+
+    if (message.role === "user" && message.images) {
+      for (const image of message.images) {
+        parts.push({
+          inlineData: {
+            mimeType: image.mimeType,
+            data: image.data,
+          },
+        });
+      }
+    }
+
+    if (parts.length === 0) {
+      parts.push({ text: "" });
+    }
+
+    return {
+      role: message.role === "assistant" ? "model" : "user",
+      parts,
+    };
+  });
 }
 
 function extractText(parts: Part[] | undefined): string {
@@ -175,6 +209,8 @@ export async function* streamChat(params: {
       params.signal
     );
 
+    recordGeminiUsage(extractGeminiUsageMetadata(response) ?? undefined);
+
     const modelContent = response.candidates?.[0]?.content;
     const functionCalls = allowTools
       ? collectFunctionCalls(response.functionCalls, modelContent?.parts)
@@ -248,11 +284,17 @@ export async function* streamChat(params: {
 
         for (const image of executed.result.images) {
           if (!image.data || !image.mimeType) continue;
-          yield {
-            type: "image",
-            mimeType: image.mimeType,
-            data: image.data,
-          };
+          yield* yieldImageEvents(image.mimeType, image.data);
+        }
+
+        if (executed.result.images.length === 0) {
+          const imageUrls = extractImageUrlsFromText(executed.result.text);
+          for (const url of imageUrls) {
+            yield {
+              type: "delta",
+              text: `\n\n![generated image](${url})\n\n`,
+            };
+          }
         }
 
         responseParts.push({
@@ -322,11 +364,15 @@ async function* streamTextOnly(params: {
     params.signal
   );
 
+  let lastUsage: ReturnType<typeof extractGeminiUsageMetadata> = null;
   for await (const chunk of response) {
     if (params.signal.aborted) break;
+    const usage = extractGeminiUsageMetadata(chunk);
+    if (usage) lastUsage = usage;
     const text = safeResponseText(chunk);
     if (text) yield { type: "delta", text };
   }
+  recordGeminiUsage(lastUsage ?? undefined);
 }
 
 function summarizeToolOutputs(outputs: string[]): string {
@@ -385,6 +431,29 @@ function safeResponseText(response: {
     // functionCall 등 non-text part가 있으면 getter가 경고/예외를 낼 수 있다.
   }
   return extractText(response.candidates?.[0]?.content?.parts);
+}
+
+function* yieldImageEvents(
+  mimeType: string,
+  data: string
+): Generator<ChatAgentEvent> {
+  if (data.length <= IMAGE_SSE_CHUNK_CHARS) {
+    yield { type: "image", mimeType, data };
+    return;
+  }
+
+  const id = `img-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  yield { type: "image_start", id, mimeType };
+  for (let offset = 0; offset < data.length; offset += IMAGE_SSE_CHUNK_CHARS) {
+    yield {
+      type: "image_chunk",
+      id,
+      data: data.slice(offset, offset + IMAGE_SSE_CHUNK_CHARS),
+    };
+  }
+  yield { type: "image_end", id };
 }
 
 async function* yieldInChunks(text: string): AsyncGenerator<ChatAgentEvent> {

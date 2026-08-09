@@ -8,11 +8,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ChatMessage, ChatSession, MessageRole, MessageStatus } from "@/app/_lib/types";
+import type {
+  ChatMessage,
+  ChatSession,
+  McpImageContent,
+  MessageRole,
+  MessageStatus,
+} from "@/app/_lib/types";
 import { loadSessions, saveSessions } from "@/app/_lib/chat-storage";
 import { readSseEvents } from "@/app/_lib/sse";
 
 const NEW_CHAT_TITLE = "새 채팅";
+const IMAGE_CHAT_TITLE = "이미지 질문";
 const TITLE_MAX_LENGTH = 24;
 const EMPTY_SESSIONS: ChatSession[] = [];
 const NETWORK_ERROR_MESSAGE =
@@ -35,7 +42,8 @@ function createSession(): ChatSession {
 function createMessage(
   role: MessageRole,
   content: string,
-  status: MessageStatus
+  status: MessageStatus,
+  images?: McpImageContent[]
 ): ChatMessage {
   return {
     id: createId("msg"),
@@ -43,12 +51,15 @@ function createMessage(
     content,
     status,
     createdAt: new Date().toISOString(),
+    ...(images && images.length > 0 ? { images } : {}),
   };
 }
 
 /** 빈 응답이나 실패한 응답은 모델 히스토리로 보내지 않는다. */
 function isSendable(message: ChatMessage): boolean {
-  return message.status !== "error" && message.content.trim().length > 0;
+  if (message.status === "error") return false;
+  if (message.content.trim().length > 0) return true;
+  return (message.images?.length ?? 0) > 0;
 }
 
 function subscribeToNothing(): () => void {
@@ -156,15 +167,19 @@ export function useChat() {
       abortRef.current = controller;
       let accumulated = "";
       const images: NonNullable<ChatMessage["images"]> = [];
+      const imageDrafts = new Map<string, { mimeType: string; data: string }>();
 
       try {
         const response = await fetch("/api/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            messages: history.map(({ role, content }) => ({
+            messages: history.map(({ role, content, images }) => ({
               role,
               content: sanitizeHistoryContent(content),
+              ...(role === "user" && images && images.length > 0
+                ? { images }
+                : {}),
             })),
           }),
           signal: controller.signal,
@@ -212,6 +227,35 @@ export function useChat() {
               content: accumulated,
               images: [...images],
             });
+            continue;
+          }
+
+          if (event.type === "image_start") {
+            imageDrafts.set(event.id, { mimeType: event.mimeType, data: "" });
+            continue;
+          }
+
+          if (event.type === "image_chunk") {
+            const draft = imageDrafts.get(event.id);
+            if (draft) {
+              draft.data += event.data;
+            }
+            continue;
+          }
+
+          if (event.type === "image_end") {
+            const draft = imageDrafts.get(event.id);
+            imageDrafts.delete(event.id);
+            if (draft?.data && draft.mimeType) {
+              images.push({
+                mimeType: draft.mimeType,
+                data: draft.data,
+              });
+              updateMessage(sessionId, assistantMessageId, {
+                content: accumulated,
+                images: [...images],
+              });
+            }
             continue;
           }
 
@@ -303,24 +347,38 @@ export function useChat() {
   }, []);
 
   const sendMessage = useCallback(
-    (content: string) => {
+    (content: string, images?: McpImageContent[]) => {
       const trimmed = content.trim();
-      if (!trimmed || !activeSession || streamingMessageId !== null) return;
+      const attachmentImages = images?.slice(0, 3) ?? [];
+      if (
+        (!trimmed && attachmentImages.length === 0) ||
+        !activeSession ||
+        streamingMessageId !== null
+      ) {
+        return;
+      }
 
       const sessionId = activeSession.id;
       const isFirstMessage = activeSession.messages.length === 0;
-      const userMessage = createMessage("user", trimmed, "complete");
+      const userMessage = createMessage(
+        "user",
+        trimmed,
+        "complete",
+        attachmentImages
+      );
       const assistantMessage = createMessage("assistant", "", "streaming");
       const history = [...activeSession.messages.filter(isSendable), userMessage];
+      const titleSource =
+        trimmed.length > 0
+          ? trimmed.slice(0, TITLE_MAX_LENGTH)
+          : IMAGE_CHAT_TITLE;
 
       setSessions((prev) =>
         prev.map((session) =>
           session.id === sessionId
             ? {
                 ...session,
-                title: isFirstMessage
-                  ? trimmed.slice(0, TITLE_MAX_LENGTH)
-                  : session.title,
+                title: isFirstMessage ? titleSource : session.title,
                 updatedAt: new Date().toISOString(),
                 messages: [...session.messages, userMessage, assistantMessage],
               }
@@ -372,6 +430,10 @@ export function useChat() {
     [activeSession, streamingMessageId, runStream]
   );
 
+  const continueMessage = useCallback(() => {
+    sendMessage("이전 답변에 이어서 계속 작성해 줘.");
+  }, [sendMessage]);
+
   return {
     sessions: ready ? sessions : EMPTY_SESSIONS,
     activeSession: ready ? activeSession : null,
@@ -385,5 +447,6 @@ export function useChat() {
     sendMessage,
     stopStreaming,
     retryMessage,
+    continueMessage,
   };
 }

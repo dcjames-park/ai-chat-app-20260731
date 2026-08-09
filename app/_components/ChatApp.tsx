@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Sidebar } from "@/app/_components/Sidebar";
+import type { SidebarPanelId } from "@/app/_components/SidebarBottomPanel";
 import { ChatWindow } from "@/app/_components/ChatWindow";
 import { McpConnectionNotices } from "@/app/_components/McpConnectionNotices";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -23,6 +24,11 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
   const { servers } = useMcpServers();
   const { connections, connect, notices, dismissNotice } = useMcpConnections();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [shouldFocusMcp, setShouldFocusMcp] = useState(false);
+  const [mobileBottomPanel, setMobileBottomPanel] = useState<{
+    key: number;
+    panel: SidebarPanelId | null;
+  }>({ key: 0, panel: null });
 
   const mcpConnections = useMemo(
     () => mergeMcpConnections(servers, connections),
@@ -49,6 +55,26 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
     chat.createChat();
     setIsMobileSidebarOpen(false);
   }
+
+  function openMcpStatus() {
+    setMobileBottomPanel((prev) => ({
+      key: prev.key + 1,
+      panel: "mcp",
+    }));
+    setShouldFocusMcp(true);
+    setIsMobileSidebarOpen(true);
+  }
+
+  useEffect(() => {
+    if (!isMobileSidebarOpen || !shouldFocusMcp) return;
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById("sidebar-mcp-status")
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      setShouldFocusMcp(false);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [isMobileSidebarOpen, shouldFocusMcp]);
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
@@ -82,6 +108,8 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
             onCreate={createAndClose}
             onRename={chat.renameChat}
             onDelete={chat.deleteChat}
+            bottomPanelKey={mobileBottomPanel.key}
+            initialOpenPanel={mobileBottomPanel.panel}
           />
         </SheetContent>
       </Sheet>
@@ -91,10 +119,13 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
           session={chat.activeSession}
           isLoading={!chat.isHydrated}
           isStreaming={chat.isStreaming}
+          mcpConnections={mcpConnections}
           onSend={chat.sendMessage}
           onStop={chat.stopStreaming}
           onRetry={chat.retryMessage}
+          onContinue={chat.continueMessage}
           onOpenSidebar={() => setIsMobileSidebarOpen(true)}
+          onOpenMcpStatus={openMcpStatus}
           onNewChat={createAndClose}
         />
       </main>

@@ -43,7 +43,8 @@ Route Handler는 상류 에러를 그대로 흘리지 않고 통일된 형태로
 - 로그인 필수. `proxy.ts`가 세션을 갱신하고 미로그인 사용자를 `/login`으로보낸다. OAuth 콜백은 `app/auth/callback`.
 - 서버 클라이언트는 `app/_lib/supabase/server.ts`, 브라우저는 `getSupabaseBrowserClient()` (`@supabase/ssr`).
 - 관리자는 `ADMIN_EMAILS`(서버 env)와 DB `public.admin_emails`를 함께 유지한다. UI/Route Handler 관리자 판별은 `isAdminEmail()`.
-- MCP 관리 UI(`/mcp`, 사이드바 MCP 영역 톱니바퀴)와 `app/api/mcp/{connect,disconnect,refresh,call,prompt,resource}`는 관리자 전용. `app/api/mcp/events`와 채팅 스트림은 로그인 사용자 허용. 사이드바 하단에서 MCP 도구/프롬프트/리소스와 도구 설명을 참조한다.
+- MCP 관리 UI(`/mcp`, 사이드바 MCP 영역 톱니바퀴)와 `app/api/mcp/{connect,disconnect,refresh,call,resource}`는 관리자 전용. `app/api/mcp/prompt`는 채팅 `/` 힌트용으로 로그인 사용자 허용. `app/api/mcp/events`와 채팅 스트림도 로그인 사용자 허용. 사이드바 하단에서 MCP 도구/프롬프트/리소스와 도구 설명을 참조한다.
+- 사이드바 Resources 패널과 `app/api/resources/summary`는 로그인 사용자 허용. **used/limit가 둘 다 있는 항목만** 노출한다(Gemini RPM·TPM·RPD는 프로세스 내 집계 + `GEMINI_*_LIMIT`, HF Hub는 `HF_TOKEN` 헤더, MCP는 연결/등록 서버). 확인 불가 항목·비밀값은 넣지 않는다.
 
 ## Storage (Supabase)
 

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Check, Copy } from "lucide-react";
+import { copyText } from "@/app/_lib/clipboard";
 import { cn } from "@/lib/utils";
 
 interface CodeBlockProps {
@@ -32,15 +33,10 @@ export function CodeBlock({ children, className }: CodeBlockProps) {
 
   async function handleCopy() {
     const text = preRef.current?.innerText ?? "";
-    if (!text) return;
-
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 클립보드 권한이 없으면 조용히 무시한다.
-    }
+    const ok = await copyText(text);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
   }
 
   return (
@@ -58,7 +54,7 @@ export function CodeBlock({ children, className }: CodeBlockProps) {
           type="button"
           onClick={() => void handleCopy()}
           aria-label={copied ? "복사됨" : "코드 복사"}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-foreground/80 transition-colors hover:bg-background/70 hover:text-foreground"
         >
           {copied ? (
             <>

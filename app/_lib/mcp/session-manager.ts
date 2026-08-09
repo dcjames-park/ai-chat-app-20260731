@@ -4,9 +4,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import {
+  extractAndResolveToolImages,
+  summarizeToolContentTypes,
+} from "@/app/_lib/mcp/tool-images";
 import type {
   McpConnectionSnapshot,
-  McpImageContent,
   McpKeyValue,
   McpPromptArgument,
   McpPromptInfo,
@@ -476,10 +479,19 @@ export async function callMcpTool(params: {
     arguments: params.arguments,
   });
 
+  const images = await extractAndResolveToolImages(result);
+  if (images.length === 0) {
+    console.info("[mcp] tool returned no extractable images", {
+      toolName: params.toolName,
+      contentTypes: summarizeToolContentTypes(result),
+      isError: Boolean(result.isError),
+    });
+  }
+
   return {
     isError: Boolean(result.isError),
     text: formatToolResult(result),
-    images: extractToolResultImages(result),
+    images,
   };
 }
 
@@ -644,30 +656,6 @@ function toToolProperties(inputSchema: {
   });
 }
 
-function extractToolResultImages(result: {
-  content?: unknown;
-  structuredContent?: unknown;
-  toolResult?: unknown;
-  isError?: boolean;
-}): McpImageContent[] {
-  if (!Array.isArray(result.content)) return [];
-
-  return result.content
-    .map((part) => {
-      if (typeof part !== "object" || part === null) return null;
-      const item = part as Record<string, unknown>;
-      if (
-        item.type === "image" &&
-        typeof item.data === "string" &&
-        typeof item.mimeType === "string"
-      ) {
-        return { mimeType: item.mimeType, data: item.data };
-      }
-      return null;
-    })
-    .filter((item): item is McpImageContent => item !== null);
-}
-
 function formatToolResult(result: {
   content?: unknown;
   structuredContent?: unknown;
@@ -685,7 +673,20 @@ function formatToolResult(result: {
         if (item.type === "image") {
           return null;
         }
-        if (item.type === "resource" && typeof item.resource === "object") {
+        if (
+          (item.type === "resource" || item.type === "resource_link") &&
+          typeof item.resource === "object" &&
+          item.resource !== null
+        ) {
+          const resource = item.resource as Record<string, unknown>;
+          const mimeType =
+            typeof resource.mimeType === "string" ? resource.mimeType : "";
+          if (
+            mimeType.startsWith(IMAGE_MIME_PREFIX) &&
+            (typeof resource.blob === "string" || typeof resource.data === "string")
+          ) {
+            return null;
+          }
           return JSON.stringify(item.resource, null, 2);
         }
         return JSON.stringify(item, null, 2);

@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Plug, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { McpConnectionCard } from "@/app/_components/McpConnectionSummary";
 import type { McpListedConnection } from "@/app/_hooks/useMcpConnections";
 import { cn } from "@/lib/utils";
@@ -30,13 +29,20 @@ export function SidebarMcpTools({
     0
   );
 
+  const needsAttention = connections.filter(
+    (item) =>
+      item.enabled !== false &&
+      (item.status === "disconnected" || item.status === "error")
+  ).length;
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col border-t border-sky-200/80 bg-gradient-to-b from-white/40 to-sky-100/50">
-      <div className="shrink-0 space-y-1 px-3 pb-1.5 pt-3">
+    <div id="sidebar-mcp-status" className="flex flex-col">
+      <div className="space-y-1 px-1 pb-2">
         <div className="flex items-center gap-1.5">
-          <Plug className="h-3.5 w-3.5 shrink-0 text-sky-700" />
-          <p className="min-w-0 flex-1 text-xs font-semibold tracking-wide text-sky-800 uppercase">
-            MCP 연결 상태
+          <p className="min-w-0 flex-1 text-xs text-sky-800/70 dark:text-muted-foreground">
+            {connected.length > 0
+              ? `연결 ${connected.length}개 · 도구 ${toolTotal} · 프롬프트 ${promptTotal} · 리소스 ${resourceTotal}`
+              : "연결된 서버가 없어요."}
           </p>
           {isAdmin ? (
             <Link
@@ -44,42 +50,40 @@ export function SidebarMcpTools({
               aria-label="MCP 서버 설정"
               className={cn(
                 buttonVariants({ variant: "ghost", size: "icon" }),
-                "size-7 shrink-0 text-sky-700 hover:bg-sky-100 hover:text-sky-950"
+                "size-7 shrink-0 text-sky-700 hover:bg-sky-100 hover:text-sky-950 dark:text-muted-foreground dark:hover:bg-sidebar-accent"
               )}
             >
               <Settings className="h-3.5 w-3.5" />
             </Link>
           ) : null}
         </div>
-        <p className="text-xs text-sky-800/70">
-          {connected.length > 0
-            ? `연결 ${connected.length}개 · 도구 ${toolTotal} · 프롬프트 ${promptTotal} · 리소스 ${resourceTotal}`
-            : "연결된 서버가 없어요."}
-        </p>
+        {needsAttention > 0 ? (
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            복구 필요 {needsAttention}개 · 아래에서 다시 연결하세요
+          </p>
+        ) : null}
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 px-2">
-        <div className="flex flex-col gap-2 px-1 pb-3 pr-2">
-          {connections.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-sky-300/80 bg-white/60 px-3 py-4 text-center text-xs text-sky-800/70">
-              연결된 서버가 없습니다.
-            </div>
-          ) : (
-            connections.map((connection) => (
-              <McpConnectionCard
-                key={connection.id}
-                connection={connection}
-                compact
-                onConnect={
-                  canShowConnect(connection) && onConnect
-                    ? () => onConnect(connection.id)
-                    : undefined
-                }
-              />
-            ))
-          )}
-        </div>
-      </ScrollArea>
+      <div className="flex flex-col gap-2 px-0.5 pb-1">
+        {connections.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-sky-300/80 bg-white/60 px-3 py-4 text-center text-xs text-sky-800/70 dark:border-border dark:bg-muted/40 dark:text-muted-foreground">
+            연결된 서버가 없습니다.
+          </div>
+        ) : (
+          connections.map((connection) => (
+            <McpConnectionCard
+              key={connection.id}
+              connection={connection}
+              compact
+              onConnect={
+                canShowConnect(connection) && onConnect
+                  ? () => onConnect(connection.id)
+                  : undefined
+              }
+            />
+          ))
+        )}
+      </div>
     </div>
   );
 }

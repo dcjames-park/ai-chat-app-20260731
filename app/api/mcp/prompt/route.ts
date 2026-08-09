@@ -1,6 +1,6 @@
 import {
-  forbiddenResponse,
-  requireAdminUser,
+  requireAuthUser,
+  unauthorizedResponse,
 } from "@/app/_lib/auth/session";
 import { MCP_ERROR_MESSAGES, logMcpFailure, toMcpErrorCode } from "@/app/_lib/mcp/errors";
 import { getMcpPrompt } from "@/app/_lib/mcp/session-manager";
@@ -8,9 +8,9 @@ import { getMcpPrompt } from "@/app/_lib/mcp/session-manager";
 export const runtime = "nodejs";
 
 export async function POST(request: Request): Promise<Response> {
-  const admin = await requireAdminUser();
-  if (!admin) {
-    return forbiddenResponse();
+  const user = await requireAuthUser();
+  if (!user) {
+    return unauthorizedResponse();
   }
 
   let serverId: string;
