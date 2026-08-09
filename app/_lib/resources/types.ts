@@ -11,7 +11,7 @@ export interface ResourceMeter {
 }
 
 export interface ResourceGroup {
-  id: "gemini" | "huggingface" | "mcp";
+  id: "gemini" | "huggingface" | "mcp" | "vercel";
   title: string;
   meters: ResourceMeter[];
 }

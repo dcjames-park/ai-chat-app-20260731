@@ -8,26 +8,39 @@ import type {
   ResourceMeter,
   ResourcesSummary,
 } from "@/app/_lib/resources/types";
+import { buildVercelMeters } from "@/app/_lib/resources/vercel-usage";
 import { createSupabaseServerClient } from "@/app/_lib/supabase/server";
 
 export async function buildResourcesSummary(): Promise<ResourcesSummary> {
-  const [huggingface, mcp] = await Promise.all([
-    buildHuggingFaceMeters(),
-    buildMcpMeters(),
+  const [huggingface, mcp, vercel] = await Promise.all([
+    settleMeters(buildHuggingFaceMeters),
+    settleMeters(buildMcpMeters),
+    settleMeters(buildVercelMeters),
   ]);
 
   const groups: ResourceGroup[] = [];
 
-  const geminiMeters = getGeminiUsageMeters();
-  if (geminiMeters.length > 0) {
-    groups.push({ id: "gemini", title: "Gemini", meters: geminiMeters });
+  try {
+    const geminiMeters = getGeminiUsageMeters();
+    if (geminiMeters.length > 0) {
+      groups.push({ id: "gemini", title: "Gemini", meters: geminiMeters });
+    }
+  } catch (error) {
+    console.error(
+      "[resources] gemini meters failed",
+      error instanceof Error ? error.message.slice(0, 200) : "unknown"
+    );
   }
+
   if (huggingface.length > 0) {
     groups.push({
       id: "huggingface",
       title: "Hugging Face",
       meters: huggingface,
     });
+  }
+  if (vercel.length > 0) {
+    groups.push({ id: "vercel", title: "Vercel", meters: vercel });
   }
   if (mcp.length > 0) {
     groups.push({ id: "mcp", title: "MCP", meters: mcp });
@@ -37,6 +50,20 @@ export async function buildResourcesSummary(): Promise<ResourcesSummary> {
     fetchedAt: new Date().toISOString(),
     groups,
   };
+}
+
+async function settleMeters(
+  loader: () => Promise<ResourceMeter[]>
+): Promise<ResourceMeter[]> {
+  try {
+    return await loader();
+  } catch (error) {
+    console.error(
+      "[resources] meter loader failed",
+      error instanceof Error ? error.message.slice(0, 200) : "unknown"
+    );
+    return [];
+  }
 }
 
 async function buildMcpMeters(): Promise<ResourceMeter[]> {
