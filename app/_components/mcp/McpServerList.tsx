@@ -175,8 +175,17 @@ export function McpServerList({
                   </div>
                 </div>
 
-                {connection.status === "error" && connection.errorMessage ? (
-                  <p className="rounded-lg bg-[var(--mcp-danger-soft)] px-3 py-2 text-xs text-[var(--mcp-danger)]">
+                {connection.errorMessage ? (
+                  <p
+                    className={cn(
+                      "rounded-lg px-3 py-2 text-xs",
+                      connection.status === "error"
+                        ? "bg-[var(--mcp-danger-soft)] text-[var(--mcp-danger)]"
+                        : connection.status === "connected"
+                          ? "bg-emerald-50 text-emerald-800"
+                          : "bg-[var(--mcp-soft)] text-[var(--mcp-ink)]"
+                    )}
+                  >
                     {connection.errorMessage}
                   </p>
                 ) : null}
@@ -241,10 +250,15 @@ function ConnectionBadge({ state }: { state: McpConnectionState }) {
     return <Badge className="mcp-badge-connected">연결됨</Badge>;
   }
   if (state.status === "connecting") {
-    return <Badge className="mcp-badge-busy">처리 중</Badge>;
+    const reconnecting = state.errorMessage?.includes("재연결") ?? false;
+    return (
+      <Badge className="mcp-badge-busy">
+        {reconnecting ? "재연결 중" : "처리 중"}
+      </Badge>
+    );
   }
   if (state.status === "error") {
-    return <Badge className="mcp-badge-error">오류</Badge>;
+    return <Badge className="mcp-badge-error">연결 안 됨</Badge>;
   }
   return <Badge className="mcp-badge-idle">미연결</Badge>;
 }

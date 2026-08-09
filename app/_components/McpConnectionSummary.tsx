@@ -45,11 +45,23 @@ export function McpConnectionCard({
         <h3 className="truncate text-sm font-semibold text-sky-950">
           {connection.name}
         </h3>
-        <StatusLabel status={connection.status} />
+        <StatusLabel
+          status={connection.status}
+          errorMessage={connection.errorMessage}
+        />
       </div>
 
-      {connection.status === "error" && connection.errorMessage ? (
-        <p className="mt-2 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+      {connection.errorMessage ? (
+        <p
+          className={cn(
+            "mt-2 rounded-lg px-2.5 py-1.5 text-xs",
+            connection.status === "error"
+              ? "bg-destructive/10 text-destructive"
+              : connection.status === "connected"
+                ? "bg-emerald-50 text-emerald-800"
+                : "bg-sky-50 text-sky-800"
+          )}
+        >
           {connection.errorMessage}
         </p>
       ) : null}
@@ -172,8 +184,10 @@ function CapabilityRow({
 
 function StatusLabel({
   status,
+  errorMessage,
 }: {
   status: McpListedConnection["status"];
+  errorMessage?: string;
 }) {
   if (status === "connected") {
     return (
@@ -187,12 +201,12 @@ function StatusLabel({
     return (
       <p className="mt-0.5 flex items-center gap-1 text-xs text-sky-700">
         <Plug className="size-3" />
-        처리 중
+        {errorMessage?.includes("재연결") ? "재연결 중" : "처리 중"}
       </p>
     );
   }
   if (status === "error") {
-    return <p className="mt-0.5 text-xs text-destructive">오류</p>;
+    return <p className="mt-0.5 text-xs text-destructive">연결 안 됨</p>;
   }
   return <p className="mt-0.5 text-xs text-sky-700/70">미연결</p>;
 }

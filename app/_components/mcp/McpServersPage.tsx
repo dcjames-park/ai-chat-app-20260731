@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { McpConnectionNotices } from "@/app/_components/McpConnectionNotices";
 import { McpServerFormDialog } from "@/app/_components/mcp/McpServerFormDialog";
 import { McpServerList } from "@/app/_components/mcp/McpServerList";
 import { useMcpConnections } from "@/app/_hooks/useMcpConnections";
@@ -30,8 +31,14 @@ export function McpServersPage() {
     removeServer,
     toggleEnabled,
   } = useMcpServers();
-  const { getState, connect, disconnect, refreshCapabilities } =
-    useMcpConnections();
+  const {
+    getState,
+    connect,
+    disconnect,
+    refreshCapabilities,
+    notices,
+    dismissNotice,
+  } = useMcpConnections();
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingServer, setEditingServer] = useState<McpServer | null>(null);
@@ -198,6 +205,8 @@ export function McpServersPage() {
           </DialogContent>
         </Dialog>
       </div>
+
+      <McpConnectionNotices notices={notices} onDismiss={dismissNotice} />
     </div>
   );
 }

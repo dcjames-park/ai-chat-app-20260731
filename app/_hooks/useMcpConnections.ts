@@ -11,7 +11,7 @@ import type {
 } from "@/app/_lib/types";
 
 export interface McpConnectionState {
-  status: McpConnectionStatus | "connecting";
+  status: McpConnectionStatus;
   errorMessage?: string;
   tools: McpToolInfo[];
   prompts: McpPromptInfo[];
@@ -39,6 +39,12 @@ export interface McpListedConnection {
   resources: McpResourceInfo[];
 }
 
+export interface McpConnectionNotice {
+  id: string;
+  type: "success" | "error";
+  message: string;
+}
+
 const NETWORK_ERROR_MESSAGE =
   "연결에 문제가 있어요. 잠시 후 다시 시도해 주세요.";
 const DISCONNECTED_STATE: McpConnectionState = {
@@ -47,6 +53,7 @@ const DISCONNECTED_STATE: McpConnectionState = {
   prompts: [],
   resources: [],
 };
+const NOTICE_TTL_MS = 5000;
 
 type Listener = () => void;
 
@@ -55,6 +62,14 @@ let remoteVersion = 0;
 const remoteListeners = new Set<Listener>();
 let eventSource: EventSource | null = null;
 let subscriberCount = 0;
+
+let connectionNotices: McpConnectionNotice[] = [];
+let noticeVersion = 0;
+const noticeListeners = new Set<Listener>();
+let previousRemoteStatuses: Record<
+  string,
+  { status: McpConnectionStatus; name: string }
+> = {};
 
 function subscribeRemote(listener: Listener): () => void {
   remoteListeners.add(listener);
@@ -77,7 +92,9 @@ function ensureEventSource(): void {
   source.onmessage = (event) => {
     try {
       const body: unknown = JSON.parse(event.data);
-      remoteSnapshot = toRemoteMap(body);
+      const next = toRemoteMap(body);
+      updateNoticesFromRemote(next);
+      remoteSnapshot = next;
       emitRemote();
     } catch {
       // 파싱 실패한 이벤트는 무시한다.
@@ -87,6 +104,77 @@ function ensureEventSource(): void {
     // EventSource가 자동으로 재연결을 시도한다.
   };
   eventSource = source;
+}
+
+function subscribeNotices(listener: Listener): () => void {
+  noticeListeners.add(listener);
+  return () => {
+    noticeListeners.delete(listener);
+  };
+}
+
+function getNoticeSnapshot(): number {
+  return noticeVersion;
+}
+
+function getNoticeServerSnapshot(): number {
+  return 0;
+}
+
+function emitNotices(): void {
+  noticeVersion += 1;
+  for (const listener of noticeListeners) {
+    listener();
+  }
+}
+
+function pushNotice(notice: Omit<McpConnectionNotice, "id">): void {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  connectionNotices = [...connectionNotices, { ...notice, id }];
+  emitNotices();
+
+  window.setTimeout(() => {
+    dismissNotice(id);
+  }, NOTICE_TTL_MS);
+}
+
+function dismissNotice(id: string): void {
+  const next = connectionNotices.filter((item) => item.id !== id);
+  if (next.length === connectionNotices.length) return;
+  connectionNotices = next;
+  emitNotices();
+}
+
+function updateNoticesFromRemote(
+  next: Record<string, RemoteConnection>
+): void {
+  for (const connection of Object.values(next)) {
+    const previous = previousRemoteStatuses[connection.id];
+    if (!previous || previous.status !== "connecting") continue;
+
+    if (connection.status === "connected") {
+      pushNotice({
+        type: "success",
+        message:
+          connection.errorMessage?.trim() ||
+          `${connection.name} 서버에 연결됐습니다.`,
+      });
+    } else if (connection.status === "error") {
+      pushNotice({
+        type: "error",
+        message:
+          connection.errorMessage?.trim() ||
+          `${connection.name} 서버에 연결되지 않았습니다.`,
+      });
+    }
+  }
+
+  previousRemoteStatuses = Object.fromEntries(
+    Object.values(next).map((connection) => [
+      connection.id,
+      { status: connection.status, name: connection.name },
+    ])
+  );
 }
 
 function getRemoteSnapshot(): number {
@@ -110,9 +198,18 @@ export function useMcpConnections() {
     getRemoteSnapshot,
     getRemoteServerSnapshot
   );
+  const noticeTick = useSyncExternalStore(
+    subscribeNotices,
+    getNoticeSnapshot,
+    getNoticeServerSnapshot
+  );
   const remoteStates = useMemo(
     () => (remoteTick === 0 ? {} : remoteSnapshot),
     [remoteTick]
+  );
+  const notices = useMemo(
+    () => (noticeTick === 0 ? [] : connectionNotices),
+    [noticeTick]
   );
 
   const [localStates, setLocalStates] = useState<
@@ -309,12 +406,18 @@ export function useMcpConnections() {
       });
   }, [getState, localStates, remoteStates]);
 
+  const dismissConnectionNotice = useCallback((id: string) => {
+    dismissNotice(id);
+  }, []);
+
   return {
     connect,
     disconnect,
     refreshCapabilities,
     getState,
     connections,
+    notices,
+    dismissNotice: dismissConnectionNotice,
   };
 }
 
@@ -337,7 +440,12 @@ function toRemoteConnection(value: unknown): RemoteConnection | null {
   const { id, name, status, errorMessage, tools, prompts, resources } =
     value as Record<string, unknown>;
   if (typeof id !== "string") return null;
-  if (status !== "connected" && status !== "disconnected" && status !== "error") {
+  if (
+    status !== "connected" &&
+    status !== "connecting" &&
+    status !== "disconnected" &&
+    status !== "error"
+  ) {
     return null;
   }
 

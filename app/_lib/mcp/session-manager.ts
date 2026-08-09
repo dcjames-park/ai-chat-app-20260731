@@ -20,10 +20,16 @@ import type {
 } from "@/app/_lib/types";
 
 const IMAGE_MIME_PREFIX = "image/";
+const MAX_RECONNECT_ATTEMPTS = 3;
+const RECONNECT_DELAY_MS = 1000;
+const RECONNECT_SUCCESS_MESSAGE = "연결됐습니다.";
+const RECONNECT_FAILURE_MESSAGE =
+  "최대 3회 재연결을 시도했지만 연결되지 않았습니다.";
 
 interface McpSession {
   client: Client | null;
   snapshot: McpConnectionSnapshot;
+  server: McpServer | null;
 }
 
 type Listener = (snapshots: McpConnectionSnapshot[]) => void;
@@ -31,6 +37,8 @@ type Listener = (snapshots: McpConnectionSnapshot[]) => void;
 type GlobalWithMcp = typeof globalThis & {
   __aiMemoMcpSessions?: Map<string, McpSession>;
   __aiMemoMcpListeners?: Set<Listener>;
+  __aiMemoMcpReconnectGeneration?: Map<string, number>;
+  __aiMemoMcpReconnectInFlight?: Set<string>;
 };
 
 function getSessions(): Map<string, McpSession> {
@@ -43,6 +51,18 @@ function getListeners(): Set<Listener> {
   const globalStore = globalThis as GlobalWithMcp;
   globalStore.__aiMemoMcpListeners ??= new Set();
   return globalStore.__aiMemoMcpListeners;
+}
+
+function getReconnectGeneration(): Map<string, number> {
+  const globalStore = globalThis as GlobalWithMcp;
+  globalStore.__aiMemoMcpReconnectGeneration ??= new Map();
+  return globalStore.__aiMemoMcpReconnectGeneration;
+}
+
+function getReconnectInFlight(): Set<string> {
+  const globalStore = globalThis as GlobalWithMcp;
+  globalStore.__aiMemoMcpReconnectInFlight ??= new Set();
+  return globalStore.__aiMemoMcpReconnectInFlight;
 }
 
 export function subscribeMcpConnections(listener: Listener): () => void {
@@ -62,7 +82,8 @@ function emit(): void {
 
 function setSnapshot(
   id: string,
-  patch: Partial<McpConnectionSnapshot> & Pick<McpConnectionSnapshot, "name">
+  patch: Partial<McpConnectionSnapshot> & Pick<McpConnectionSnapshot, "name">,
+  server?: McpServer | null
 ): McpConnectionSnapshot {
   const sessions = getSessions();
   const existing = sessions.get(id);
@@ -84,7 +105,14 @@ function setSnapshot(
     updatedAt: new Date().toISOString(),
   };
 
-  sessions.set(id, { client: existing?.client ?? null, snapshot });
+  const nextServer =
+    server !== undefined ? server : (existing?.server ?? null);
+
+  sessions.set(id, {
+    client: existing?.client ?? null,
+    snapshot,
+    server: nextServer,
+  });
   return snapshot;
 }
 
@@ -98,6 +126,7 @@ export function getMcpConnection(id: string): McpConnectionSnapshot | null {
 
 /** 사용자가 명시적으로 끄거나 삭제한 연결은 흔적을 남기지 않는다. */
 export function forgetMcpConnection(id: string): void {
+  cancelAutoReconnect(id);
   getSessions().delete(id);
   emit();
 }
@@ -105,43 +134,28 @@ export function forgetMcpConnection(id: string): void {
 export async function connectMcpServer(
   server: McpServer
 ): Promise<McpConnectionSnapshot> {
-  await closeExistingClient(server.id);
-
-  const client = new Client({ name: "ai-memo-app", version: "0.1.0" });
-  const transport = createTransport(server);
-
-  client.onclose = () => handleUnexpectedClose(server.id);
-  client.onerror = (error) => handleUnexpectedError(server.id, error);
+  cancelAutoReconnect(server.id);
 
   try {
-    await client.connect(transport);
+    const { client, capabilities } = await establishConnection(server);
+    return finalizeConnectedSession(server, client, capabilities);
   } catch (error) {
-    try {
-      await client.close();
-    } catch {
-      // 연결 실패 후 정리 중 발생한 오류는 무시한다.
-    }
-    setSnapshot(server.id, {
-      name: server.name,
-      status: "error",
-      errorMessage: toErrorMessage(error),
-    });
+    setSnapshot(
+      server.id,
+      {
+        name: server.name,
+        status: "error",
+        errorMessage: toErrorMessage(error),
+        tools: [],
+        prompts: [],
+        resources: [],
+        connectedAt: null,
+      },
+      cloneServer(server)
+    );
     emit();
     throw error;
   }
-
-  const capabilities = await fetchCapabilities(client);
-  const sessions = getSessions();
-  const snapshot = setSnapshot(server.id, {
-    name: server.name,
-    status: "connected",
-    errorMessage: null,
-    connectedAt: new Date().toISOString(),
-    ...capabilities,
-  });
-  sessions.set(server.id, { client, snapshot });
-  emit();
-  return snapshot;
 }
 
 export async function refreshMcpCapabilities(
@@ -164,6 +178,8 @@ export async function refreshMcpCapabilities(
 }
 
 export async function disconnectMcpServer(id: string): Promise<boolean> {
+  cancelAutoReconnect(id);
+
   const sessions = getSessions();
   const session = sessions.get(id);
   if (!session) return false;
@@ -197,6 +213,12 @@ async function closeExistingClient(id: string): Promise<void> {
   }
 }
 
+function cancelAutoReconnect(id: string): void {
+  const generations = getReconnectGeneration();
+  generations.set(id, (generations.get(id) ?? 0) + 1);
+  getReconnectInFlight().delete(id);
+}
+
 function handleUnexpectedClose(id: string): void {
   const session = getSessions().get(id);
   if (!session || session.snapshot.status !== "connected") return;
@@ -206,21 +228,186 @@ function handleUnexpectedClose(id: string): void {
     status: "disconnected",
     errorMessage: null,
   });
-  getSessions().set(id, { client: null, snapshot });
+  getSessions().set(id, {
+    client: null,
+    snapshot,
+    server: session.server,
+  });
   emit();
+
+  if (session.server) {
+    void startAutoReconnect(id, session.server, session.snapshot.name);
+  }
 }
 
 function handleUnexpectedError(id: string, error: Error): void {
   const session = getSessions().get(id);
-  if (!session) return;
+  if (!session || session.snapshot.status !== "connected") return;
 
   const snapshot = setSnapshot(id, {
     name: session.snapshot.name,
     status: "error",
     errorMessage: toErrorMessage(error),
   });
-  getSessions().set(id, { client: null, snapshot });
+  getSessions().set(id, {
+    client: null,
+    snapshot,
+    server: session.server,
+  });
   emit();
+
+  if (session.server) {
+    void startAutoReconnect(id, session.server, session.snapshot.name);
+  }
+}
+
+async function startAutoReconnect(
+  id: string,
+  server: McpServer,
+  name: string
+): Promise<void> {
+  const inFlight = getReconnectInFlight();
+  if (inFlight.has(id)) return;
+
+  const generations = getReconnectGeneration();
+  const generation = generations.get(id) ?? 0;
+  inFlight.add(id);
+
+  const isCancelled = () => (generations.get(id) ?? 0) !== generation;
+
+  try {
+    for (let attempt = 1; attempt <= MAX_RECONNECT_ATTEMPTS; attempt += 1) {
+      if (isCancelled()) return;
+
+      setSnapshot(
+        id,
+        {
+          name,
+          status: "connecting",
+          errorMessage: `연결이 끊어져 재연결을 시도합니다 (${attempt}/${MAX_RECONNECT_ATTEMPTS})`,
+          tools: [],
+          prompts: [],
+          resources: [],
+          connectedAt: null,
+        },
+        cloneServer(server)
+      );
+      const session = getSessions().get(id);
+      if (session) {
+        session.client = null;
+      }
+      emit();
+
+      await delay(RECONNECT_DELAY_MS);
+      if (isCancelled()) return;
+
+      try {
+        const { client, capabilities } = await establishConnection(server);
+        if (isCancelled()) {
+          try {
+            await client.close();
+          } catch {
+            // 취소 후 정리 실패는 무시한다.
+          }
+          return;
+        }
+
+        finalizeConnectedSession(server, client, capabilities, {
+          successMessage: RECONNECT_SUCCESS_MESSAGE,
+        });
+        return;
+      } catch {
+        if (isCancelled()) return;
+      }
+    }
+
+    if (isCancelled()) return;
+
+    setSnapshot(
+      id,
+      {
+        name,
+        status: "error",
+        errorMessage: RECONNECT_FAILURE_MESSAGE,
+        tools: [],
+        prompts: [],
+        resources: [],
+        connectedAt: null,
+      },
+      cloneServer(server)
+    );
+    const failed = getSessions().get(id);
+    if (failed) {
+      failed.client = null;
+    }
+    emit();
+  } finally {
+    if ((generations.get(id) ?? 0) === generation) {
+      inFlight.delete(id);
+    }
+  }
+}
+
+async function establishConnection(server: McpServer): Promise<{
+  client: Client;
+  capabilities: {
+    tools: McpToolInfo[];
+    prompts: McpPromptInfo[];
+    resources: McpResourceInfo[];
+  };
+}> {
+  await closeExistingClient(server.id);
+
+  const client = new Client({ name: "ai-memo-app", version: "0.1.0" });
+  const transport = createTransport(server);
+
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    try {
+      await client.close();
+    } catch {
+      // 연결 실패 후 정리 중 발생한 오류는 무시한다.
+    }
+    throw error;
+  }
+
+  const capabilities = await fetchCapabilities(client);
+  return { client, capabilities };
+}
+
+function finalizeConnectedSession(
+  server: McpServer,
+  client: Client,
+  capabilities: {
+    tools: McpToolInfo[];
+    prompts: McpPromptInfo[];
+    resources: McpResourceInfo[];
+  },
+  options?: { successMessage?: string | null }
+): McpConnectionSnapshot {
+  client.onclose = () => handleUnexpectedClose(server.id);
+  client.onerror = (error) => handleUnexpectedError(server.id, error);
+
+  const snapshot = setSnapshot(
+    server.id,
+    {
+      name: server.name,
+      status: "connected",
+      errorMessage: options?.successMessage ?? null,
+      connectedAt: new Date().toISOString(),
+      ...capabilities,
+    },
+    cloneServer(server)
+  );
+  const sessions = getSessions();
+  sessions.set(server.id, {
+    client,
+    snapshot,
+    server: cloneServer(server),
+  });
+  emit();
+  return snapshot;
 }
 
 export async function callMcpTool(params: {
@@ -517,6 +704,16 @@ function toEnvRecord(entries: McpKeyValue[]): Record<string, string> {
     env[key] = entry.value;
   }
   return env;
+}
+
+function cloneServer(server: McpServer): McpServer {
+  return structuredClone(server);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 function toErrorMessage(error: unknown): string {

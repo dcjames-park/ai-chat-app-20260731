@@ -109,7 +109,11 @@ export interface McpResourceContent {
   image: McpImageContent | null;
 }
 
-export type McpConnectionStatus = "connected" | "disconnected" | "error";
+export type McpConnectionStatus =
+  | "connected"
+  | "connecting"
+  | "disconnected"
+  | "error";
 
 export interface McpConnectionSnapshot {
   id: string;

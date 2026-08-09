@@ -97,7 +97,10 @@ function ConnectionCard({ connection }: { connection: McpListedConnection }) {
           <h3 className="truncate text-sm font-semibold text-[#191919]">
             {connection.name}
           </h3>
-          <StatusLabel status={connection.status} />
+          <StatusLabel
+            status={connection.status}
+            errorMessage={connection.errorMessage}
+          />
         </div>
         {isConnected ? (
           <span className="shrink-0 rounded-full bg-[#e8f5e9] px-2 py-0.5 text-[11px] font-medium text-[#2e7d32]">
@@ -106,8 +109,16 @@ function ConnectionCard({ connection }: { connection: McpListedConnection }) {
         ) : null}
       </div>
 
-      {connection.status === "error" && connection.errorMessage ? (
-        <p className="mt-2 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+      {connection.errorMessage ? (
+        <p
+          className={
+            connection.status === "error"
+              ? "mt-2 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+              : connection.status === "connected"
+                ? "mt-2 rounded-lg bg-[#e8f5e9] px-2.5 py-1.5 text-xs text-[#2e7d32]"
+                : "mt-2 rounded-lg bg-[#e3f2fd] px-2.5 py-1.5 text-xs text-[#1565c0]"
+          }
+        >
           {connection.errorMessage}
         </p>
       ) : null}
@@ -186,8 +197,10 @@ function CapabilityRow({
 
 function StatusLabel({
   status,
+  errorMessage,
 }: {
   status: McpListedConnection["status"];
+  errorMessage?: string;
 }) {
   if (status === "connected") {
     return (
@@ -201,12 +214,12 @@ function StatusLabel({
     return (
       <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#1565c0]">
         <Plug className="size-3" />
-        처리 중
+        {errorMessage?.includes("재연결") ? "재연결 중" : "처리 중"}
       </p>
     );
   }
   if (status === "error") {
-    return <p className="mt-0.5 text-[11px] text-destructive">오류</p>;
+    return <p className="mt-0.5 text-[11px] text-destructive">연결 안 됨</p>;
   }
   return (
     <p className="mt-0.5 text-[11px] text-[var(--kakao-meta)]">미연결</p>

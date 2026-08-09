@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Sidebar } from "@/app/_components/Sidebar";
 import { ChatWindow } from "@/app/_components/ChatWindow";
+import { McpConnectionNotices } from "@/app/_components/McpConnectionNotices";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { useChat } from "@/app/_hooks/useChat";
 import {
@@ -20,7 +21,7 @@ interface ChatAppProps {
 export function ChatApp({ user, isAdmin }: ChatAppProps) {
   const chat = useChat();
   const { servers } = useMcpServers();
-  const { connections } = useMcpConnections();
+  const { connections, notices, dismissNotice } = useMcpConnections();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const mcpConnections = useMemo(
@@ -84,6 +85,8 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
           onNewChat={createAndClose}
         />
       </main>
+
+      <McpConnectionNotices notices={notices} onDismiss={dismissNotice} />
     </div>
   );
 }
