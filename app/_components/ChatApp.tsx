@@ -21,13 +21,24 @@ interface ChatAppProps {
 export function ChatApp({ user, isAdmin }: ChatAppProps) {
   const chat = useChat();
   const { servers } = useMcpServers();
-  const { connections, notices, dismissNotice } = useMcpConnections();
+  const { connections, connect, notices, dismissNotice } = useMcpConnections();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const mcpConnections = useMemo(
     () => mergeMcpConnections(servers, connections),
     [servers, connections]
   );
+
+  const serversById = useMemo(
+    () => new Map(servers.map((server) => [server.id, server])),
+    [servers]
+  );
+
+  function handleConnectMcp(id: string) {
+    const server = serversById.get(id);
+    if (!server?.enabled) return;
+    void connect(server);
+  }
 
   function selectAndClose(id: string) {
     chat.selectChat(id);
@@ -49,6 +60,7 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
           user={user}
           isAdmin={isAdmin}
           mcpConnections={mcpConnections}
+          onConnectMcp={handleConnectMcp}
           onSelect={selectAndClose}
           onCreate={createAndClose}
           onRename={chat.renameChat}
@@ -65,6 +77,7 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
             user={user}
             isAdmin={isAdmin}
             mcpConnections={mcpConnections}
+            onConnectMcp={handleConnectMcp}
             onSelect={selectAndClose}
             onCreate={createAndClose}
             onRename={chat.renameChat}
@@ -92,7 +105,7 @@ export function ChatApp({ user, isAdmin }: ChatAppProps) {
 }
 
 function mergeMcpConnections(
-  servers: { id: string; name: string }[],
+  servers: { id: string; name: string; enabled: boolean }[],
   connections: McpListedConnection[]
 ): McpListedConnection[] {
   const byId = new Map(connections.map((item) => [item.id, item]));
@@ -103,7 +116,11 @@ function mergeMcpConnections(
     seen.add(server.id);
     const live = byId.get(server.id);
     if (live) {
-      merged.push({ ...live, name: server.name || live.name });
+      merged.push({
+        ...live,
+        name: server.name || live.name,
+        enabled: server.enabled,
+      });
       continue;
     }
     merged.push({
@@ -113,6 +130,7 @@ function mergeMcpConnections(
       tools: [],
       prompts: [],
       resources: [],
+      enabled: server.enabled,
     });
   }
 

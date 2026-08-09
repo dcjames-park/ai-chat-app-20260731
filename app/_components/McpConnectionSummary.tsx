@@ -3,11 +3,13 @@
 import type { ReactNode } from "react";
 import {
   FileText,
+  LoaderCircle,
   MessageSquareText,
   Plug,
   Wrench,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { McpListedConnection } from "@/app/_hooks/useMcpConnections";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +21,7 @@ interface CapabilityItem {
 interface McpConnectionCardProps {
   connection: McpListedConnection;
   compact?: boolean;
+  onConnect?: () => void;
 }
 
 const TOOL_NAME_TONES = [
@@ -31,8 +34,11 @@ const TOOL_NAME_TONES = [
 export function McpConnectionCard({
   connection,
   compact = false,
+  onConnect,
 }: McpConnectionCardProps) {
   const isConnected = connection.status === "connected";
+  const isConnecting = connection.status === "connecting";
+  const showConnect = Boolean(onConnect);
 
   return (
     <section
@@ -41,14 +47,32 @@ export function McpConnectionCard({
         compact ? "px-2.5 py-2.5" : "px-3 py-3"
       )}
     >
-      <div className="min-w-0">
-        <h3 className="truncate text-sm font-semibold text-sky-950">
-          {connection.name}
-        </h3>
-        <StatusLabel
-          status={connection.status}
-          errorMessage={connection.errorMessage}
-        />
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-semibold text-sky-950">
+            {connection.name}
+          </h3>
+          <StatusLabel
+            status={connection.status}
+            errorMessage={connection.errorMessage}
+          />
+        </div>
+        {showConnect ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={isConnecting}
+            onClick={onConnect}
+            className="h-7 shrink-0 rounded-lg bg-sky-700 px-2.5 text-xs text-white hover:bg-sky-800"
+          >
+            {isConnecting ? (
+              <LoaderCircle className="size-3.5 animate-spin" />
+            ) : (
+              <Plug className="size-3.5" />
+            )}
+            연결
+          </Button>
+        ) : null}
       </div>
 
       {connection.errorMessage ? (

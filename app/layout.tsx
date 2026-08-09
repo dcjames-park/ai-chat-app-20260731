@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AI 메모",
+  title: "MCP 를 통한 대화하기",
   description: "AI와 대화하며 메모를 정리하는 채팅 어시스턴트",
 };
 

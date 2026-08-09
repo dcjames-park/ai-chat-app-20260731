@@ -22,6 +22,7 @@ interface SidebarProps {
   user: AuthUserSummary;
   isAdmin: boolean;
   mcpConnections: McpListedConnection[];
+  onConnectMcp?: (id: string) => void;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onRename: (id: string, title: string) => void;
@@ -35,6 +36,7 @@ export function Sidebar({
   user,
   isAdmin,
   mcpConnections,
+  onConnectMcp,
   onSelect,
   onCreate,
   onRename,
@@ -127,7 +129,11 @@ export function Sidebar({
           </ScrollArea>
         </section>
 
-        <SidebarMcpTools connections={mcpConnections} isAdmin={isAdmin} />
+        <SidebarMcpTools
+          connections={mcpConnections}
+          isAdmin={isAdmin}
+          onConnect={onConnectMcp}
+        />
       </div>
 
       <SidebarUserMenu user={user} />

@@ -48,7 +48,7 @@ export function ChatWindow({
     return (
       <div className="chat-shell flex h-full flex-col">
         <ChatHeader
-          title="AI 메모"
+          title="MCP 를 통한 대화하기"
           onOpenSidebar={onOpenSidebar}
           onNewChat={onNewChat}
         />
@@ -76,7 +76,7 @@ export function ChatWindow({
     return (
       <div className="chat-shell flex h-full flex-col">
         <ChatHeader
-          title="AI 메모"
+          title="MCP 를 통한 대화하기"
           onOpenSidebar={onOpenSidebar}
           onNewChat={onNewChat}
         />

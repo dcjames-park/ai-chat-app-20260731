@@ -11,11 +11,13 @@ import { cn } from "@/lib/utils";
 interface SidebarMcpToolsProps {
   connections: McpListedConnection[];
   isAdmin?: boolean;
+  onConnect?: (id: string) => void;
 }
 
 export function SidebarMcpTools({
   connections,
   isAdmin = false,
+  onConnect,
 }: SidebarMcpToolsProps) {
   const connected = connections.filter((item) => item.status === "connected");
   const toolTotal = connected.reduce((sum, item) => sum + item.tools.length, 0);
@@ -68,11 +70,25 @@ export function SidebarMcpTools({
                 key={connection.id}
                 connection={connection}
                 compact
+                onConnect={
+                  canShowConnect(connection) && onConnect
+                    ? () => onConnect(connection.id)
+                    : undefined
+                }
               />
             ))
           )}
         </div>
       </ScrollArea>
     </div>
+  );
+}
+
+function canShowConnect(connection: McpListedConnection): boolean {
+  if (connection.enabled === false) return false;
+  return (
+    connection.status === "disconnected" ||
+    connection.status === "error" ||
+    connection.status === "connecting"
   );
 }

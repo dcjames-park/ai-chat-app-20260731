@@ -37,6 +37,8 @@ export interface McpListedConnection {
   tools: McpToolInfo[];
   prompts: McpPromptInfo[];
   resources: McpResourceInfo[];
+  /** 등록된 서버의 사용 여부. 없으면 연결 가능 여부를 알 수 없다. */
+  enabled?: boolean;
 }
 
 export interface McpConnectionNotice {
